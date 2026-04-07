@@ -1,8 +1,14 @@
 # ── Data ──────────────────────────────────────────────────────────────────────
-data/
+data/raw/
+data/processed/
+data/visualizations/
 
-# ── Runs: keep logs and plots, ignore large checkpoint binaries ───────────────
+# ── Runs: keep logs/plots, ignore large checkpoint binaries ───────────────────
 runs/*/checkpoints/*.pt
+
+# ── Notebooks: keep sources, ignore executed outputs ──────────────────────────
+*_executed.ipynb
+.ipynb_checkpoints/
 
 # ── Python ────────────────────────────────────────────────────────────────────
 __pycache__/

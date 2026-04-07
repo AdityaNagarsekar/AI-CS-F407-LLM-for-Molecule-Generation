@@ -40,19 +40,24 @@ Generation samples new molecules from this learned distribution.
 │   └── smoke.yaml          # Minimal config for pipeline verification
 │
 ├── src/
-│   ├── preprocess.py       # SMILES cleaning + SELFIES conversion
-│   ├── tokenizer.py        # SELFIES vocab + encoding
-│   ├── dataset.py          # PyTorch Dataset for encoded sequences
+│   ├── preprocess.py           # SMILES cleaning + SELFIES conversion
+│   ├── tokenizer.py            # SELFIES vocab + encoding
+│   ├── dataset.py              # PyTorch Dataset for encoded sequences
 │   ├── model/
-│   │   ├── attention.py    # From-scratch multi-head causal attention
-│   │   ├── block.py        # Transformer block (pre-norm)
+│   │   ├── attention.py        # From-scratch multi-head causal attention
+│   │   ├── block.py            # Transformer block (pre-norm)
 │   │   └── transformer_lm.py  # Full decoder-only LM
-│   ├── train.py            # Training loop
-│   ├── sample.py           # Molecule generation
-│   ├── evaluate.py         # Validity, novelty, diversity metrics
-│   ├── plot_eval.py        # Loss curves + property distributions
-│   ├── visualize_attention.py  # Attention heatmaps
+│   ├── train.py                # Training loop
+│   ├── sample.py               # Molecule generation
+│   ├── evaluate.py             # Validity, novelty, diversity, FCD metrics
+│   ├── plot_eval.py            # Loss curves + property distributions
+│   ├── visualize_attention.py  # Attention heatmaps (per-head + mean)
+│   ├── visualize_layer_probs.py  # Logit-lens: token probability across layers
+│   ├── visualize_data.py       # Browse & render dataset molecules
 │   └── utils.py
+│
+├── explore_data.ipynb      # Interactive dataset explorer (2D/3D molecules, properties)
+├── demo.ipynb              # End-to-end demo: generate → evaluate → visualize
 │
 ├── tokenizer/              # SMILES BPE tokenizer (standalone)
 │
@@ -97,7 +102,7 @@ conda create -n molgen python=3.10
 conda activate molgen
 conda install -c conda-forge rdkit
 pip install torch torchvision torchaudio
-pip install selfies matplotlib numpy pyyaml pytest
+pip install selfies fcd scipy matplotlib numpy pyyaml pytest pytest-cov jupyter py3Dmol
 ```
 
 ### Linux
@@ -107,7 +112,7 @@ conda create -n molgen python=3.10
 conda activate molgen
 conda install -c conda-forge rdkit
 pip install torch torchvision torchaudio --index-url https://download.pytorch.org/whl/cu121
-pip install selfies matplotlib numpy pyyaml pytest
+pip install selfies fcd scipy matplotlib numpy pyyaml pytest pytest-cov jupyter py3Dmol
 ```
 
 ### Windows
@@ -117,7 +122,7 @@ conda create -n molgen python=3.10
 conda activate molgen
 conda install -c conda-forge rdkit
 pip install torch torchvision torchaudio --index-url https://download.pytorch.org/whl/cu121
-pip install selfies matplotlib numpy pyyaml pytest
+pip install selfies fcd scipy matplotlib numpy pyyaml pytest pytest-cov jupyter py3Dmol
 ```
 
 > **Note for macOS:** The environment variable `KMP_DUPLICATE_LIB_OK=TRUE` may be needed if you hit an OpenMP conflict:
@@ -233,15 +238,16 @@ python src/evaluate.py \
 
 Computes and saves to `runs/zinc_selfies_8x512/eval_log.jsonl`:
 
-| Metric              | Description                        |
-| ------------------- | ---------------------------------- |
-| Validity            | % chemically valid molecules       |
-| Uniqueness          | % unique molecules                 |
-| Novelty             | % not in training set              |
-| QED                 | Drug-likeness score                |
-| MW / logP           | Chemical realism distributions     |
-| Tanimoto diversity  | Mean pairwise structural diversity |
-| Scaffold novelty    | % novel Murcko scaffolds           |
+| Metric              | Description                               |
+| ------------------- | ----------------------------------------- |
+| Validity            | % chemically valid molecules              |
+| Uniqueness          | % unique molecules                        |
+| Novelty             | % not in training set                     |
+| QED                 | Drug-likeness score                       |
+| MW / logP           | Chemical realism distributions            |
+| Tanimoto diversity  | Mean pairwise structural diversity        |
+| Scaffold novelty    | % novel Murcko scaffolds                  |
+| FCD                 | Fréchet ChemNet Distance (lower = better) |
 
 ---
 
@@ -274,6 +280,24 @@ Saves to `--out_dir`:
 
 ---
 
+### Step 9 — Logit Lens (Layer Probability Visualisation)
+
+Shows how the model's token predictions evolve across layers (logit lens).
+
+```bash
+python src/visualize_layer_probs.py \
+  --checkpoint runs/zinc_selfies_8x512/checkpoints/ckpt_best.pt \
+  --selfies "[C][Branch1][C][O][C]" \
+  --out_dir runs/zinc_selfies_8x512/plots/layer_probs
+```
+
+Saves to `--out_dir`:
+- `layer_probs_pos<P>.png` — top-K token probabilities across layers for each position
+- `layer_toptoken_heatmap.png` — top-1 predicted token per (layer, position)
+- `layer_entropy.png` — Shannon entropy heatmap showing confidence per layer
+
+---
+
 ## Full One-Liner Chain
 
 ```bash
@@ -295,7 +319,7 @@ python src/plot_eval.py --run_dir runs/zinc_selfies_8x512
 | d_model             | 512     |
 | Heads               | 8       |
 | FFN dim             | 2048    |
-| Context length      | 256     |
+| Context length      | 128     |
 | Dropout             | 0.1     |
 | Positional encoding | Learned |
 
@@ -355,11 +379,15 @@ The `test_preprocess.py` and `test_evaluate.py` tests require RDKit and are auto
 - [ ] QED, MW, logP distributions computed
 - [ ] Tanimoto diversity computed
 - [ ] Scaffold novelty computed
+- [ ] FCD computed
 
 ### Visualisation
 - [ ] Loss/perplexity/grad_norm curves plotted
 - [ ] Property distributions plotted
 - [ ] Attention heatmaps generated
+- [ ] Logit-lens layer probability plots generated
+- [ ] Dataset molecules explored (`explore_data.ipynb`)
+- [ ] End-to-end demo run (`demo.ipynb`)
 
 ### Report
 - [ ] Architecture documented

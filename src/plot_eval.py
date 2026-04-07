@@ -138,8 +138,12 @@ def plot_diversity_histogram(run_dir: Path, plots_dir: Path) -> None:
     metrics = {
         k: results[k]
         for k in ("validity", "uniqueness", "novelty", "scaffold_novelty", "tanimoto_diversity")
-        if k in results
+        if k in results and results[k] is not None
     }
+    # FCD is on a different scale (lower=better) — show separately if present
+    fcd_score = results.get("fcd")
+    if fcd_score is not None:
+        print(f"  FCD: {fcd_score:.4f} (not shown in 0–1 bar chart)")
     if not metrics:
         return
 

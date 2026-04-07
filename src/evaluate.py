@@ -1,7 +1,7 @@
 """
 Evaluate generated molecules against the README metrics:
     Validity, Uniqueness, Novelty, QED, MW, logP, Tanimoto diversity,
-    Scaffold novelty.
+    Scaffold novelty, FCD (Fréchet ChemNet Distance).
 
 Usage:
     python src/evaluate.py \
@@ -23,6 +23,12 @@ from rdkit.Chem import AllChem, Descriptors
 from rdkit.Chem import QED as QEDModule
 from rdkit.Chem.Scaffolds import MurckoScaffold
 from rdkit.DataStructs import BulkTanimotoSimilarity
+
+try:
+    import fcd as fcd_lib
+    _FCD_AVAILABLE = True
+except ImportError:
+    _FCD_AVAILABLE = False
 
 RDLogger.DisableLog("rdApp.*")
 
@@ -48,6 +54,25 @@ def murcko_scaffold(mol) -> str:
         return Chem.MolToSmiles(MurckoScaffold.GetScaffoldForMol(mol))
     except Exception:
         return ""
+
+
+def compute_fcd(gen_smiles: list[str], ref_smiles: list[str], n_ref: int = 10_000) -> float | None:
+    """
+    Fréchet ChemNet Distance between generated and reference SMILES.
+    Lower is better (0 = identical distributions).
+    Returns None if fcd is not installed or inputs are too small.
+    """
+    if not _FCD_AVAILABLE:
+        return None
+    gen = [s for s in gen_smiles if s]
+    ref = random.sample(ref_smiles, min(n_ref, len(ref_smiles))) if ref_smiles else []
+    if len(gen) < 2 or len(ref) < 2:
+        return None
+    try:
+        return float(fcd_lib.get_fcd(gen, ref))
+    except Exception as e:
+        print(f"  FCD computation failed: {e}")
+        return None
 
 
 def compute_diversity(fps: list, n_pairs: int = 10_000) -> float:
@@ -147,6 +172,19 @@ def main() -> None:
     scaffold_novelty = len(novel_scaffolds) / len(gen_scaffolds) if gen_scaffolds else 0.0
     print(f"Scaffold novelty: {scaffold_novelty:.4f}")
 
+    # ── FCD ──────────────────────────────────────────────────────────────────
+    fcd_score = None
+    if _FCD_AVAILABLE:
+        print("Computing FCD (this downloads ChemNet weights on first run) ...")
+        ref_smiles_list = list(train_smi)   # already computed above
+        fcd_score = compute_fcd(list(unique_smi), ref_smiles_list)
+        if fcd_score is not None:
+            print(f"FCD       : {fcd_score:.4f}  (lower = closer to training distribution)")
+        else:
+            print("FCD       : skipped (too few samples)")
+    else:
+        print("FCD       : skipped (pip install fcd to enable)")
+
     # ── Save results ─────────────────────────────────────────────────────────
     results = {
         "n_generated": len(generated),
@@ -161,6 +199,7 @@ def main() -> None:
         "mean_logp": mean_logp,
         "tanimoto_diversity": diversity,
         "scaffold_novelty": scaffold_novelty,
+        "fcd": fcd_score,
         # Raw distributions for plotting
         "qed_values": qed_vals,
         "mw_values": mw_vals,
