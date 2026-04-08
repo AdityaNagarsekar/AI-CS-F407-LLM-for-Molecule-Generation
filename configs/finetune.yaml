@@ -1,0 +1,24 @@
+model:
+  d_model: 512
+  n_heads: 8
+  n_layers: 8
+  ffn_dim: 2048
+  max_seq_len: 128
+  dropout: 0.05          # reduced from 0.1 — less noise at fine-tune stage
+
+training:
+  data_dir: data/processed
+  batch_size: 128        # larger batch — more stable gradients
+  lr: 1.0e-4             # 3x lower than base — avoids overshooting the basin
+  weight_decay: 0.01
+  max_steps: 20000
+  warmup_steps: 200      # short warmup — weights are already good
+  grad_clip: 1.0
+  eval_interval: 250
+  save_interval: 1000
+  log_interval: 50
+
+generation:
+  temperature: 1.0
+  top_p: 0.9
+  max_new_tokens: 128

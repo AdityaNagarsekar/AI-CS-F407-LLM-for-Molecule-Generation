@@ -72,6 +72,9 @@ def main() -> None:
     parser.add_argument("--run_name", required=True)
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--resume", default=None, help="Path to checkpoint to resume from")
+    parser.add_argument("--reset_lr", action="store_true",
+                        help="Reset step counter to 0 when resuming (fresh LR schedule). "
+                             "Use with a new --run_name and lower lr in config for fine-tuning.")
     args = parser.parse_args()
 
     cfg = load_config(args.config)
@@ -136,10 +139,16 @@ def main() -> None:
     if args.resume:
         ckpt = torch.load(args.resume, map_location=device)
         model.load_state_dict(ckpt["model_state_dict"])
-        optimizer.load_state_dict(ckpt["optimizer_state_dict"])
-        start_step = ckpt["step"]
-        best_val_loss = ckpt.get("best_val_loss", float("inf"))
-        print(f"Resumed from step {start_step}")
+        if args.reset_lr:
+            # Fine-tune mode: keep weights, reset schedule so config lr/max_steps apply fresh
+            start_step = 0
+            best_val_loss = float("inf")
+            print(f"Loaded weights from step {ckpt['step']} — LR schedule reset to step 0")
+        else:
+            optimizer.load_state_dict(ckpt["optimizer_state_dict"])
+            start_step = ckpt["step"]
+            best_val_loss = ckpt.get("best_val_loss", float("inf"))
+            print(f"Resumed from step {start_step}")
 
     # ── Training config ─────────────────────────────────────────────────────
     max_steps = cfg["training"]["max_steps"]

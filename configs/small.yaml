@@ -1,0 +1,24 @@
+model:
+  d_model: 512
+  n_heads: 8
+  n_layers: 4           # half the depth of base (8→4); ~5-6h on MPS/single GPU
+  ffn_dim: 2048
+  max_seq_len: 128
+  dropout: 0.1
+
+training:
+  data_dir: data/processed
+  batch_size: 128       # larger batch fits since fewer layers → less memory
+  lr: 3.0e-4
+  weight_decay: 0.01
+  max_steps: 75000
+  warmup_steps: 1000
+  grad_clip: 1.0
+  eval_interval: 500
+  save_interval: 2000
+  log_interval: 50
+
+generation:
+  temperature: 1.0
+  top_p: 0.9
+  max_new_tokens: 128
