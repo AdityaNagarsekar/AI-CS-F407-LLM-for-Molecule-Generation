@@ -1,0 +1,39 @@
+{
+  "run_name": "smoke_local",
+  "started": "2026-04-09T11:25:12",
+  "device": "cpu",
+  "vocab_size": 72,
+  "n_params": 75264,
+  "train_samples": 40000,
+  "val_samples": 5000,
+  "config": {
+    "model": {
+      "d_model": 64,
+      "n_heads": 4,
+      "n_layers": 2,
+      "ffn_dim": 128,
+      "max_seq_len": 64,
+      "dropout": 0.0
+    },
+    "training": {
+      "data_dir": "data/processed",
+      "batch_size": 16,
+      "lr": 0.0003,
+      "weight_decay": 0.01,
+      "max_steps": 20,
+      "warmup_steps": 5,
+      "grad_clip": 1.0,
+      "eval_interval": 10,
+      "save_interval": 20,
+      "log_interval": 5
+    },
+    "generation": {
+      "temperature": 1.0,
+      "top_p": 0.9,
+      "max_new_tokens": 64
+    }
+  },
+  "seed": 42,
+  "resumed_from": null,
+  "finished": null
+}

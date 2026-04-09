@@ -2,7 +2,7 @@
 data/raw/
 data/processed/
 data/visualizations/
-
+data/
 # ── Runs: keep logs/plots, ignore large checkpoint binaries ───────────────────
 runs/*/checkpoints/*.pt
 

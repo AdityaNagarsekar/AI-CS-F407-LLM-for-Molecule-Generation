@@ -13,6 +13,7 @@ Outputs (under runs/<run_name>/):
 import argparse
 import json
 import math
+import shutil
 import sys
 import time
 from datetime import datetime
@@ -64,6 +65,22 @@ def save_checkpoint(path: Path, step: int, model: TransformerLM, optimizer, cfg:
         },
         path,
     )
+
+
+def update_latest_checkpoint_alias(latest: Path, ckpt_path: Path) -> None:
+    """
+    Keep a stable `ckpt.pt` pointer to the most recent checkpoint.
+
+    On Unix-like systems this is a symlink. On Windows, symlink creation often
+    requires elevated privileges, so fall back to copying the checkpoint.
+    """
+    if latest.exists() or latest.is_symlink():
+        latest.unlink()
+
+    try:
+        latest.symlink_to(ckpt_path.name)
+    except OSError:
+        shutil.copy2(ckpt_path, latest)
 
 
 def main() -> None:
@@ -243,7 +260,7 @@ def main() -> None:
                 best_val_loss = min(best_val_loss, vl)
                 print(
                     f"step {step:6d} | val_loss {vl:.4f} | val_ppl {entry['val_ppl']:.2f}"
-                    + (" ← best" if is_best else "")
+                    + (" | best" if is_best else "")
                 )
                 (run_dir / "val_log.jsonl").write_text(
                     "\n".join(json.dumps(e) for e in val_log), encoding="utf-8"
@@ -257,11 +274,8 @@ def main() -> None:
             if step % save_interval == 0:
                 ckpt_path = ckpt_dir / f"ckpt_{step:07d}.pt"
                 save_checkpoint(ckpt_path, step, model, optimizer, cfg, vocab_size)
-                # Stable symlink → latest checkpoint
                 latest = ckpt_dir / "ckpt.pt"
-                if latest.exists() or latest.is_symlink():
-                    latest.unlink()
-                latest.symlink_to(ckpt_path.name)
+                update_latest_checkpoint_alias(latest, ckpt_path)
                 print(f"Saved checkpoint -> {ckpt_path}")
 
     # ── Finalise ─────────────────────────────────────────────────────────────
