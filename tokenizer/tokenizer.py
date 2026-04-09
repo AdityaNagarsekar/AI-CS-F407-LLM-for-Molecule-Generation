@@ -27,6 +27,31 @@ class SmilesTokenizer:
         self.id_to_token = list(SPECIAL_TOKENS)
         self.token_to_id = {t: i for i, t in enumerate(self.id_to_token)}
 
+    def train_from_folder(
+        self,
+        folder_path,
+        max_files: int | None = None,
+        max_lines_per_file: int | None = None,
+    ):
+        smiles_list = []
+        files_read = 0
+        for path in sorted(Path(folder_path).glob("*.smi")):
+            if max_files is not None and files_read >= max_files:
+                break
+            with path.open(encoding="utf-8") as handle:
+                lines_read = 0
+                for line in handle:
+                    if max_lines_per_file is not None and lines_read >= max_lines_per_file:
+                        break
+                    parts = line.split()
+                    if parts and parts[0].lower() != "smiles":
+                        smiles_list.append(parts[0])
+                        lines_read += 1
+            files_read += 1
+        if not smiles_list:
+            raise ValueError("no SMILES found")
+        return self.train_from_smiles_list(smiles_list)
+
     def train_from_smiles_list(self, smiles_list: list[str]):
         smiles_list = [smiles.strip() for smiles in smiles_list if smiles.strip()]
         if not smiles_list:
@@ -84,9 +109,18 @@ class SmilesTokenizer:
         if path.suffix:
             path = path.parent
         path.mkdir(parents=True, exist_ok=True)
-        (path / "config.json").write_text(json.dumps({"vocab_size": self.vocab_size}, separators=(",", ":")), encoding="utf-8")
-        (path / "vocab.json").write_text(json.dumps(self.id_to_token, separators=(",", ":")), encoding="utf-8")
-        (path / "merges.json").write_text(json.dumps(self.merges, separators=(",", ":")), encoding="utf-8")
+        (path / "config.json").write_text(
+            json.dumps({"vocab_size": self.vocab_size}, indent=2) + "\n",
+            encoding="utf-8",
+        )
+        (path / "vocab.json").write_text(
+            json.dumps(self.id_to_token, indent=2) + "\n",
+            encoding="utf-8",
+        )
+        (path / "merges.json").write_text(
+            json.dumps(self.merges, indent=2) + "\n",
+            encoding="utf-8",
+        )
 
     @classmethod
     def load(cls, path_or_dir):

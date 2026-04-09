@@ -1,28 +1,35 @@
 import argparse
+import sys
 from pathlib import Path
 
-from .tokenizer import SmilesTokenizer
-
-
-def read_smiles(input_dir: str) -> list[str]:
-    smiles = []
-    for path in sorted(Path(input_dir).glob("*.smi")):
-        for line in path.read_text(encoding="utf-8").splitlines():
-            parts = line.split()
-            if parts and parts[0].lower() != "smiles":
-                smiles.append(parts[0])
-    if not smiles:
-        raise ValueError("no SMILES found")
-    return smiles
+if __package__ in (None, ""):
+    script_dir = str(Path(__file__).resolve().parent)
+    repo_root = str(Path(__file__).resolve().parents[1])
+    if script_dir in sys.path:
+        sys.path.remove(script_dir)
+    sys.path.insert(0, repo_root)
+    from tokenizer.tokenizer import SmilesTokenizer
+else:
+    from .tokenizer import SmilesTokenizer
 
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--input-dir", required=True)
+    parser.add_argument("--data_dir", "--input-dir", dest="data_dir", required=True)
     parser.add_argument("--vocab-size", type=int, default=256)
     parser.add_argument("--output-dir", default="tokenizer/artifacts")
+    parser.add_argument("--max_files", type=int, default=None)
+    parser.add_argument("--max_lines_per_file", type=int, default=None)
     args = parser.parse_args()
-    SmilesTokenizer(args.vocab_size).train_from_smiles_list(read_smiles(args.input_dir)).save(args.output_dir)
+    (
+        SmilesTokenizer(args.vocab_size)
+        .train_from_folder(
+            args.data_dir,
+            max_files=args.max_files,
+            max_lines_per_file=args.max_lines_per_file,
+        )
+        .save(args.output_dir)
+    )
 
 
 if __name__ == "__main__":

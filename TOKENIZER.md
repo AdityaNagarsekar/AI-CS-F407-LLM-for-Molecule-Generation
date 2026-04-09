@@ -3,7 +3,15 @@
 ## Train tokenizer
 
 ```bash
-python -m tokenizer.train_tokenizer --input-dir data --vocab-size 128 --output-dir tokenizer/artifacts
+python tokenizer/train_tokenizer.py --data_dir data --vocab-size 128 --output-dir tokenizer/artifacts
+```
+
+## Quick Debug Training
+
+To quickly verify that tokenizer training is working on a small subset of the dataset:
+
+```bash
+python tokenizer/train_tokenizer.py --data_dir data --max_files 3 --max_lines_per_file 1000
 ```
 
 ## Run tests
