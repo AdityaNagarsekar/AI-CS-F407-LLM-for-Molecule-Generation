@@ -156,3 +156,50 @@ class TransformerLM(nn.Module):
                 break
 
         return ids
+
+    def forward_partial(self, input_ids: torch.Tensor, n_layers: int) -> torch.Tensor:
+        """Forward through only the first ``n_layers`` blocks (0 = embedding only)."""
+        B, T = input_ids.shape
+        positions = torch.arange(T, device=input_ids.device)
+        x = self.token_emb(input_ids) + self.pos_emb(positions)
+        for block in self.blocks[:n_layers]:
+            x = block(x)
+        x = self.ln_f(x)
+        return self.lm_head(x)
+
+    @torch.no_grad()
+    def generate_from_layer(
+        self,
+        bos_id: int,
+        eos_id: int,
+        n_layers: int,
+        max_new_tokens: int = 256,
+        temperature: float = 1.0,
+        top_p: float = 0.9,
+        device: str = "cpu",
+    ) -> list[int]:
+        """Generate using only the first ``n_layers`` transformer blocks."""
+        self.eval()
+        ids: list[int] = [bos_id]
+
+        for _ in range(max_new_tokens):
+            ctx = ids[-self.max_seq_len :]
+            ctx_tensor = torch.tensor([ctx], dtype=torch.long, device=device)
+            logits = self.forward_partial(ctx_tensor, n_layers)[0, -1]
+
+            if temperature != 1.0:
+                logits = logits / temperature
+
+            probs = torch.softmax(logits, dim=-1)
+            sorted_probs, sorted_indices = torch.sort(probs, descending=True)
+            cumulative = torch.cumsum(sorted_probs, dim=0)
+            remove_mask = (cumulative - sorted_probs) > top_p
+            sorted_probs[remove_mask] = 0.0
+            sorted_probs /= sorted_probs.sum()
+            next_id = sorted_indices[torch.multinomial(sorted_probs, num_samples=1)].item()
+
+            ids.append(next_id)
+            if next_id == eos_id:
+                break
+
+        return ids

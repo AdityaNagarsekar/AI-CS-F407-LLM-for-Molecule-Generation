@@ -1,0 +1,10 @@
+{"step": 250, "val_loss": 0.610873, "val_ppl": 1.842}
+{"step": 500, "val_loss": 0.612068, "val_ppl": 1.8442}
+{"step": 750, "val_loss": 0.611666, "val_ppl": 1.8435}
+{"step": 1000, "val_loss": 0.611754, "val_ppl": 1.8437}
+{"step": 1250, "val_loss": 0.611365, "val_ppl": 1.8429}
+{"step": 1500, "val_loss": 0.611052, "val_ppl": 1.8424}
+{"step": 1750, "val_loss": 0.615775, "val_ppl": 1.8511}
+{"step": 2000, "val_loss": 0.614745, "val_ppl": 1.8492}
+{"step": 2250, "val_loss": 0.614997, "val_ppl": 1.8497}
+{"step": 2500, "val_loss": 0.613259, "val_ppl": 1.8464}

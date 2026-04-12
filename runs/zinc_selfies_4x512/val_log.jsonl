@@ -91,3 +91,4 @@
 {"step": 45500, "val_loss": 0.608213, "val_ppl": 1.8371}
 {"step": 46000, "val_loss": 0.607289, "val_ppl": 1.8354}
 {"step": 46500, "val_loss": 0.606749, "val_ppl": 1.8345}
+{"step": 47000, "val_loss": 0.608293, "val_ppl": 1.8373}

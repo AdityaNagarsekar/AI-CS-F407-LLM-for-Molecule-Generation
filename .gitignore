@@ -3,8 +3,12 @@ data/raw/
 data/processed/
 data/visualizations/
 
-# ── Runs: keep logs/plots, ignore large checkpoint binaries ───────────────────
+# ── Runs: keep logs/plots/analysis, ignore large binaries ────────────────────
 runs/*/checkpoints/*.pt
+runs/*/checkpoints/ckpt_best_extracted/
+runs/*/analysis/samples_*.txt
+runs/**/processed/
+*.sdf
 
 # ── Notebooks: keep sources, ignore executed outputs ──────────────────────────
 *_executed.ipynb

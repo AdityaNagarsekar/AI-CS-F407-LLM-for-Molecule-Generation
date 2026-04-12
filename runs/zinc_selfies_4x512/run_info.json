@@ -1,6 +1,6 @@
 {
   "run_name": "zinc_selfies_4x512",
-  "started": "2026-04-08T02:38:36",
+  "started": "2026-04-08T13:54:17",
   "device": "mps",
   "vocab_size": 105,
   "n_params": 12721664,
@@ -34,6 +34,6 @@
     }
   },
   "seed": 42,
-  "resumed_from": null,
+  "resumed_from": "runs/zinc_selfies_4x512/checkpoints/ckpt.pt",
   "finished": null
 }

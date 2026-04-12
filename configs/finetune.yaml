@@ -1,7 +1,7 @@
 model:
   d_model: 512
   n_heads: 8
-  n_layers: 8
+  n_layers: 4            # must match the checkpoint being resumed from
   ffn_dim: 2048
   max_seq_len: 128
   dropout: 0.05          # reduced from 0.1 — less noise at fine-tune stage
