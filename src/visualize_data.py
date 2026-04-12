@@ -18,8 +18,9 @@ from pathlib import Path
 
 import selfies as sf
 from rdkit import Chem, RDLogger
-from rdkit.Chem import AllChem, Descriptors, Draw
+from rdkit.Chem import AllChem, Descriptors
 from rdkit.Chem import QED as QEDModule
+from rdkit.Chem.Draw import rdMolDraw2D
 
 RDLogger.DisableLog("rdApp.*")
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -65,21 +66,46 @@ def load_molecules(data_dir: str, split: str, indices: list[int] | None, n: int,
     return entries[:n]
 
 
-def save_grid(entries: list[dict], out_path: Path, cols: int = 4) -> None:
-    mols    = [e["mol"] for e in entries]
-    legends = [
-        f"QED={e['qed']:.2f}  MW={e['mw']:.0f}\nlogP={e['logp']:.1f}"
-        for e in entries
+def mol_to_svg_str(mol, w: int = 320, h: int = 270) -> str:
+    d = rdMolDraw2D.MolDraw2DSVG(w, h)
+    d.DrawMolecule(mol)
+    d.FinishDrawing()
+    svg = d.GetDrawingText()
+    if svg.startswith("<?xml"):
+        svg = svg[svg.index("<svg"):]
+    return svg
+
+
+def save_grid(entries: list[dict], out_path: Path, cols: int = 4,
+              cell_w: int = 320, cell_h: int = 270, label_h: int = 28) -> None:
+    rows   = (len(entries) + cols - 1) // cols
+    grid_w = cols * cell_w
+    grid_h = rows * (cell_h + label_h)
+
+    parts = [
+        f'<svg xmlns="http://www.w3.org/2000/svg" '
+        f'xmlns:xlink="http://www.w3.org/1999/xlink" '
+        f'width="{grid_w}" height="{grid_h}">'
     ]
-    img = Draw.MolsToGridImage(
-        mols,
-        molsPerRow=cols,
-        subImgSize=(320, 270),
-        legends=legends,
-    )
+    for i, e in enumerate(entries):
+        row, col = divmod(i, cols)
+        x = col * cell_w
+        y = row * (cell_h + label_h)
+        svg = mol_to_svg_str(e["mol"], cell_w, cell_h)
+        svg = svg.replace("<svg ", f'<svg x="{x}" y="{y}" ', 1)
+        parts.append(svg)
+        legend = f"QED={e['qed']:.2f}  MW={e['mw']:.0f}  logP={e['logp']:.1f}"
+        parts.append(
+            f'<text x="{x + cell_w // 2}" y="{y + cell_h + 18}" '
+            f'text-anchor="middle" font-size="11" font-family="monospace" fill="#333">'
+            f'{legend}</text>'
+        )
+    parts.append("</svg>")
+
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    img.save(str(out_path))
-    print(f"Saved 2D grid ({len(entries)} molecules) -> {out_path}")
+    svg_path = out_path.with_suffix(".svg")
+    svg_path.write_text("".join(parts))
+    print(f"Saved 2D grid ({len(entries)} molecules) -> {svg_path}")
 
 
 def save_3d_sdf(entries: list[dict], out_path: Path) -> None:

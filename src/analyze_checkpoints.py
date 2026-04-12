@@ -96,7 +96,7 @@ def compute_fcd(gen_smiles, ref_smiles, n_ref=10000):
         return None
 
 
-def evaluate_selfies_list(selfies_list, train_smi, train_scaffolds, ref_smiles_for_fcd):
+def evaluate_selfies_list(selfies_list, train_smi, train_scaffolds, ref_smiles_for_fcd, skip_fcd=False):
     """Evaluate a list of SELFIES strings and return metrics dict."""
     mols, canon = [], []
     for s in selfies_list:
@@ -126,7 +126,7 @@ def evaluate_selfies_list(selfies_list, train_smi, train_scaffolds, ref_smiles_f
     novel_scaffolds = gen_scaffolds - train_scaffolds
     scaffold_novelty = len(novel_scaffolds) / len(gen_scaffolds) if gen_scaffolds else 0.0
 
-    fcd_score = compute_fcd(list(unique_smi), ref_smiles_for_fcd)
+    fcd_score = None if skip_fcd else compute_fcd(list(unique_smi), ref_smiles_for_fcd)
 
     return {
         "n_generated": n_gen,
@@ -157,7 +157,8 @@ def generate_samples(model, vocab, token_to_id, num_samples, device, temperature
     max_new_tokens = model.max_seq_len
 
     samples = []
-    for _ in range(num_samples):
+    all_ids = []
+    for i in range(num_samples):
         ids = model.generate(
             bos_id=bos_id, eos_id=eos_id,
             max_new_tokens=max_new_tokens,
@@ -166,7 +167,10 @@ def generate_samples(model, vocab, token_to_id, num_samples, device, temperature
         )
         symbols = [vocab[tok_id] for tok_id in ids if tok_id not in special_ids]
         samples.append("".join(symbols))
-    return samples
+        all_ids.append(ids)
+        if (i + 1) % 100 == 0:
+            print(f"    Generated {i + 1}/{num_samples}")
+    return samples, all_ids
 
 
 def load_model_from_checkpoint(ckpt_path, vocab, token_to_id, device):
@@ -205,24 +209,18 @@ def create_init_model(cfg, vocab, token_to_id, device):
 
 # ── Output probability distribution ──────────────────────────────────────────
 
-def compute_output_prob_distribution(model, vocab, token_to_id, device, n_sequences=50):
-    """Sample sequences and compute mean output probability distribution."""
-    bos_id = token_to_id["<BOS>"]
-    eos_id = token_to_id["<EOS>"]
+def compute_output_prob_distribution(model, vocab, token_to_id, device, samples_ids):
+    """Compute mean output probability distribution from already-generated sequences.
 
+    Args:
+        samples_ids: list of token ID lists (the generated sequences)
+    """
     all_probs = torch.zeros(len(vocab))
     n_tokens = 0
 
-    for _ in range(n_sequences):
-        ids = model.generate(
-            bos_id=bos_id, eos_id=eos_id,
-            max_new_tokens=model.max_seq_len,
-            temperature=1.0, top_p=0.9,
-            device=device,
-        )
+    for ids in samples_ids:
         if len(ids) < 2:
             continue
-
         ctx = torch.tensor([ids], dtype=torch.long, device=device)
         with torch.no_grad():
             logits = model(ctx)
@@ -374,6 +372,7 @@ def main():
     parser.add_argument("--out_dir", default=None)
     parser.add_argument("--data_dir", default="data/processed")
     parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--skip_fcd", action="store_true", help="Skip FCD computation (saves ~30s per checkpoint)")
     args = parser.parse_args()
 
     random.seed(args.seed)
@@ -459,7 +458,7 @@ def main():
 
         # Generate samples
         print(f"  Generating {args.num_samples} molecules ...")
-        samples = generate_samples(model, vocab, token_to_id, args.num_samples, device)
+        samples, all_ids = generate_samples(model, vocab, token_to_id, args.num_samples, device)
 
         # Save samples
         samples_file = out_dir / f"samples_step{step}.txt"
@@ -467,14 +466,20 @@ def main():
 
         # Evaluate
         print("  Evaluating ...")
-        metrics = evaluate_selfies_list(samples, train_smi, train_scaffolds, ref_smiles)
+        metrics = evaluate_selfies_list(samples, train_smi, train_scaffolds, ref_smiles, skip_fcd=args.skip_fcd)
 
-        # Output prob distribution
+        # Output prob distribution (reuses already-generated sequences, no extra generation)
         print("  Computing output probability distribution ...")
-        output_probs = compute_output_prob_distribution(model, vocab, token_to_id, device, n_sequences=30)
+        output_probs = compute_output_prob_distribution(model, vocab, token_to_id, device, all_ids)
 
-        print(f"  Validity={metrics['validity']:.3f}  QED={metrics['mean_qed']:.3f}  "
-              f"Diversity={metrics['tanimoto_diversity']:.3f}  FCD={metrics['fcd']}")
+        print(f"  Validity={metrics['validity']:.3f}  Uniqueness={metrics['uniqueness']:.3f}  "
+              f"Novelty={metrics['novelty']:.3f}")
+        print(f"  QED={metrics['mean_qed']:.3f}  MW={metrics['mean_mw']:.1f}  "
+              f"logP={metrics['mean_logp']:.2f}")
+        print(f"  Diversity={metrics['tanimoto_diversity']:.3f}  "
+              f"Scaffold_novelty={metrics['scaffold_novelty']:.3f}  "
+              f"FCD={metrics['fcd']}")
+        print(f"  Token_length={metrics['mean_token_length']:.1f}")
 
         result = {
             "step": step,
