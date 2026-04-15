@@ -4,19 +4,19 @@ model:
   n_layers: 4            # must match the checkpoint being resumed from
   ffn_dim: 2048
   max_seq_len: 128
-  dropout: 0.05          # reduced from 0.1 — less noise at fine-tune stage
+  dropout: 0.15          # higher dropout — 12k samples risks overfitting
 
 training:
-  data_dir: data/processed
-  batch_size: 128        # larger batch — more stable gradients
-  lr: 1.0e-4             # 3x lower than base — avoids overshooting the basin
-  weight_decay: 0.01
-  max_steps: 20000
-  warmup_steps: 200      # short warmup — weights are already good
+  data_dir: data/processed_druglike
+  batch_size: 64         # smaller batch — more gradient steps per epoch
+  lr: 3.0e-5             # ~10x lower than base — conservative to avoid forgetting
+  weight_decay: 0.05     # stronger regularisation for small dataset
+  max_steps: 5000        # 12k samples / 64 batch = ~195 steps/epoch → ~25 epochs
+  warmup_steps: 50       # very short — weights already trained
   grad_clip: 1.0
-  eval_interval: 250
-  save_interval: 1000
-  log_interval: 50
+  eval_interval: 100     # frequent evals to catch best checkpoint early
+  save_interval: 500
+  log_interval: 25
 
 generation:
   temperature: 1.0

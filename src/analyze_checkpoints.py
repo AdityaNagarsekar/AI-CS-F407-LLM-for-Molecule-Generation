@@ -11,6 +11,7 @@ Usage:
     python src/analyze_checkpoints.py \
         --run_dir runs/zinc_selfies_4x512 \
         --every 10000 \
+    --max_step 10000 \
         --num_samples 200 \
         --out_dir runs/zinc_selfies_4x512/analysis
 """
@@ -272,8 +273,9 @@ def plot_evolution(results, out_dir):
         ax.set_xlabel("Step")
         if ylim:
             ax.set_ylim(ylim)
+        valid_labels = [l for s, l, v in zip(steps, labels, vals) if v is not None]
         ax.set_xticks(valid_steps)
-        ax.set_xticklabels(labels, rotation=45, fontsize=7, ha="right")
+        ax.set_xticklabels(valid_labels, rotation=45, fontsize=7, ha="right")
         ax.grid(True, alpha=0.3)
 
     # Hide unused axes
@@ -368,6 +370,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--run_dir", required=True)
     parser.add_argument("--every", type=int, default=10000, help="Checkpoint step interval to evaluate")
+    parser.add_argument("--max_step", type=int, default=None, help="Evaluate only checkpoints with step <= max_step")
     parser.add_argument("--num_samples", type=int, default=200, help="Molecules to generate per checkpoint")
     parser.add_argument("--out_dir", default=None)
     parser.add_argument("--data_dir", default="data/processed")
@@ -409,6 +412,8 @@ def main():
     # Find periodic checkpoints at the requested interval
     for pt in sorted(ckpt_dir.glob("ckpt_???????.pt")):
         step = int(pt.stem.split("_")[1])
+        if args.max_step is not None and step > args.max_step:
+            continue
         if step % args.every == 0:
             checkpoints.append((step, pt, f"{step // 1000}k"))
 
@@ -418,7 +423,8 @@ def main():
         # Determine its step
         best_ckpt = torch.load(best_pt, map_location="cpu")
         best_step = best_ckpt.get("step", -1)
-        checkpoints.append((best_step, best_pt, f"best ({best_step // 1000}k)"))
+        if args.max_step is None or best_step <= args.max_step:
+            checkpoints.append((best_step, best_pt, f"best ({best_step // 1000}k)"))
         cfg = best_ckpt["config"]
         del best_ckpt
     else:

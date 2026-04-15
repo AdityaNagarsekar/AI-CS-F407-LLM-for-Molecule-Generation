@@ -21,6 +21,7 @@ Usage:
 """
 import argparse
 import json
+import math
 import random
 import sys
 from pathlib import Path
@@ -97,28 +98,38 @@ def classify_head(attn_matrix, tokens):
     patterns["max_positional"] = float(max_col_attn)
     patterns["max_positional_idx"] = int(col_means.argmax())
 
-    # Classify based on strongest signal
+    # Fix entropy normalization: causal attention at position i can attend to
+    # at most i+1 tokens, so max entropy is (1/T)*sum_{i=0}^{T-1} log(i+1),
+    # not log(T). Recompute with causal-correct denominator.
+    if T > 1:
+        causal_max_entropy = sum(math.log(i + 1) for i in range(T)) / T
+        patterns["global_entropy_ratio"] = float(
+            entropy / max(causal_max_entropy, eps)
+        )
+
+    # Classify based on strongest signal.
+    # Thresholds are calibrated for causal LMs on ~20-50 token SELFIES sequences.
     label = "global"
     confidence = patterns["global_entropy_ratio"]
 
-    if patterns.get("bos_sink", 0) > 0.4:
+    if patterns.get("bos_sink", 0) > 0.20:       # 20%+ mean attention to BOS
         label = "bos_sink"
         confidence = patterns["bos_sink"]
-    elif patterns["diagonal"] > 0.5:
+    elif patterns["diagonal"] > 0.30:             # 30%+ self-attention on average
         label = "diagonal (self)"
         confidence = patterns["diagonal"]
-    elif patterns["local"] > 0.5:
+    elif patterns["local"] > 0.20:                # 20%+ mean to prev 1-3 tokens
         label = "local (prev 1-3)"
         confidence = patterns["local"]
-    elif patterns["structure"] > 2.0:
+    elif patterns["structure"] > 1.5:             # 50%+ above-random structure attn
         label = "structure (branch/ring)"
         confidence = patterns["structure"]
-    elif patterns["max_positional"] > 0.4:
+    elif patterns["max_positional"] > 0.25:       # single column dominates
         pos = patterns["max_positional_idx"]
         tok = tokens[pos] if pos < len(tokens) else f"pos{pos}"
         label = f"positional → {tok}"
         confidence = patterns["max_positional"]
-    elif patterns["global_entropy_ratio"] > 0.8:
+    elif patterns["global_entropy_ratio"] > 0.75:
         label = "global (diffuse)"
         confidence = patterns["global_entropy_ratio"]
 
@@ -420,14 +431,21 @@ def main():
             print(f"\n  L{l}H{h} [{lbl}]:")
             print(f"    {interp}")
 
-    # ── Visualize using first molecule ────────────────────────────────────────
-    print(f"\nGenerating heatmaps (using molecule: {molecules[0]['selfies'][:50]}...)")
-    first_mol = molecules[0]
-    attn = extract_attention(model, first_mol["ids"], device)
+    # ── Visualize using most structurally rich molecule ───────────────────────
+    # Pick the molecule with the most branch/ring tokens so structure heads
+    # have something to attend to and all head types are meaningfully visible.
+    def structural_richness(mol):
+        return sum(1 for t in mol["tokens"] if t in STRUCTURE_TOKENS)
 
-    plot_head_grid(attn, first_mol["tokens"], final_classifications, out_dir)
+    viz_mol = max(molecules, key=structural_richness)
+    n_struct = structural_richness(viz_mol)
+    print(f"\nGenerating heatmaps (molecule with {n_struct} structure tokens): "
+          f"{viz_mol['selfies'][:60]}...")
+    attn = extract_attention(model, viz_mol["ids"], device)
+
+    plot_head_grid(attn, viz_mol["tokens"], final_classifications, out_dir)
     plot_head_summary(final_classifications, out_dir)
-    plot_individual_heads(attn, first_mol["tokens"], final_classifications, out_dir)
+    plot_individual_heads(attn, viz_mol["tokens"], final_classifications, out_dir)
     print(f"Saved individual head heatmaps -> {out_dir}/attn_layer*_head*.png")
 
     # ── Save JSON ─────────────────────────────────────────────────────────────
@@ -437,7 +455,8 @@ def main():
         "n_molecules_analyzed": len(molecules),
         "heads": summary_lines,
         "interpretations": interpretations,
-        "example_molecule": molecules[0]["selfies"],
+        "viz_molecule": viz_mol["selfies"],
+        "viz_molecule_n_structure_tokens": n_struct,
     }, indent=2), encoding="utf-8")
     print(f"\nSaved JSON -> {out_dir / 'attention_analysis.json'}")
     print(f"\nAll attention analysis saved to {out_dir}")

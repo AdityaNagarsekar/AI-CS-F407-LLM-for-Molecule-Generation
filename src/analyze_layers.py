@@ -1,23 +1,23 @@
 """
-Per-layer analysis using logit lens: generate molecules with the full model,
-then for each molecule run ONE forward pass and extract each layer's predicted
-tokens via logit-lens projection (ln_f + lm_head at each intermediate state).
+Per-layer analysis: how does each layer contribute to generation quality?
 
-This reveals what each layer contributes to molecular generation quality
-without redundant generation loops.
+Two complementary approaches:
+  1. Autoregressive generation using only the first k layers (via generate_from_layer)
+     → molecular quality metrics (validity, QED, MW, etc.)
+  2. Logit-lens on full-model generated molecules (single forward pass)
+     → per-layer probability distributions, entropy, prediction confidence
 
-For both best checkpoint and random init, computes per layer:
-    output prob distribution, validity, uniqueness, novelty, QED, MW, logP,
-    token length, Tanimoto diversity, scaffold novelty, FCD.
+For both best checkpoint and random init.
 
 Usage:
     python src/analyze_layers.py \
         --checkpoint runs/zinc_selfies_4x512/checkpoints/ckpt_best.pt \
-        --num_samples 1000 \
+        --num_samples 500 \
         --out_dir runs/zinc_selfies_4x512/analysis
 """
 import argparse
 import json
+import math
 import random
 import sys
 from pathlib import Path
@@ -32,7 +32,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import selfies as sf
 from rdkit import Chem, RDLogger
-from rdkit.Chem import AllChem, Descriptors
+from rdkit.Chem import AllChem, Descriptors, Lipinski
 from rdkit.Chem import QED as QEDModule
 from rdkit.Chem.Scaffolds import MurckoScaffold
 from rdkit.DataStructs import BulkTanimotoSimilarity
@@ -45,6 +45,12 @@ try:
     _FCD_AVAILABLE = True
 except ImportError:
     _FCD_AVAILABLE = False
+
+try:
+    from rdkit.Contrib.SA_Score import sascorer
+    _SA_AVAILABLE = True
+except ImportError:
+    _SA_AVAILABLE = False
 
 RDLogger.DisableLog("rdApp.*")
 
@@ -96,7 +102,8 @@ def compute_fcd(gen_smiles, ref_smiles, n_ref=10000):
         return None
 
 
-def evaluate_selfies_list(selfies_list, train_smi, train_scaffolds, ref_smiles, skip_fcd=False):
+def evaluate_selfies_list(selfies_list, train_smi, train_scaffolds, ref_smiles,
+                          train_fps=None, train_property_vals=None, skip_fcd=False):
     mols, canon = [], []
     for s in selfies_list:
         mol = selfies_to_mol(s)
@@ -125,96 +132,143 @@ def evaluate_selfies_list(selfies_list, train_smi, train_scaffolds, ref_smiles, 
 
     fcd_score = None if skip_fcd else compute_fcd(list(unique_smi), ref_smiles)
 
+    # SA score
+    if _SA_AVAILABLE:
+        sa_vals = [v for m in mols for v in [sascorer.calculateScore(m)] if v is not None]
+    else:
+        sa_vals = []
+    mean_sa = sum(sa_vals) / len(sa_vals) if sa_vals else None
+
+    # Lipinski
+    hbd_vals = [Lipinski.NumHDonors(m) for m in mols]
+    hba_vals = [Lipinski.NumHAcceptors(m) for m in mols]
+    n_lipinski_pass = sum(
+        1 for m, hbd, hba in zip(mols, hbd_vals, hba_vals)
+        if Descriptors.MolWt(m) < 500 and Descriptors.MolLogP(m) <= 5 and hbd <= 5 and hba <= 10
+    )
+    lipinski_pass_rate = n_lipinski_pass / len(mols) if mols else 0.0
+
+    # Nearest neighbor
+    nn_distances = []
+    if train_fps and fps:
+        for gfp in fps:
+            sims = BulkTanimotoSimilarity(gfp, train_fps)
+            nn_distances.append(1.0 - max(sims))
+    mean_nn = sum(nn_distances) / len(nn_distances) if nn_distances else None
+
+    # KL divergence
+    kl_qed, kl_mw, kl_logp = None, None, None
+    if train_property_vals and qed_vals:
+        def _kl(p_vals, q_vals, n_bins=50):
+            lo = min(min(p_vals), min(q_vals))
+            hi = max(max(p_vals), max(q_vals))
+            if lo == hi:
+                return 0.0
+            bins = np.linspace(lo, hi, n_bins + 1)
+            p = np.histogram(p_vals, bins=bins, density=True)[0] + 1e-10
+            q = np.histogram(q_vals, bins=bins, density=True)[0] + 1e-10
+            p, q = p / p.sum(), q / q.sum()
+            return float(np.sum(p * np.log(p / q)))
+        kl_qed = _kl(qed_vals, train_property_vals["qed"])
+        kl_mw = _kl(mw_vals, train_property_vals["mw"])
+        kl_logp = _kl(logp_vals, train_property_vals["logp"])
+
     return {
-        "n_generated": n_gen,
-        "n_valid": len(mols),
-        "validity": validity,
-        "uniqueness": uniqueness,
-        "novelty": novelty,
+        "n_generated": n_gen, "n_valid": len(mols),
+        "validity": validity, "uniqueness": uniqueness, "novelty": novelty,
         "mean_qed": sum(qed_vals) / len(qed_vals) if qed_vals else 0.0,
         "mean_mw": sum(mw_vals) / len(mw_vals) if mw_vals else 0.0,
         "mean_logp": sum(logp_vals) / len(logp_vals) if logp_vals else 0.0,
-        "tanimoto_diversity": diversity,
-        "scaffold_novelty": scaffold_novelty,
+        "tanimoto_diversity": diversity, "scaffold_novelty": scaffold_novelty,
         "fcd": fcd_score,
         "mean_token_length": sum(token_lengths) / len(token_lengths) if token_lengths else 0.0,
-        "qed_values": qed_vals,
-        "mw_values": mw_vals,
-        "logp_values": logp_vals,
-        "token_lengths": token_lengths,
+        "mean_sa_score": mean_sa, "lipinski_pass_rate": lipinski_pass_rate,
+        "mean_hbd": sum(hbd_vals) / len(hbd_vals) if hbd_vals else 0.0,
+        "mean_hba": sum(hba_vals) / len(hba_vals) if hba_vals else 0.0,
+        "mean_nn_distance": mean_nn,
+        "kl_qed": kl_qed, "kl_mw": kl_mw, "kl_logp": kl_logp,
+        "qed_values": qed_vals, "mw_values": mw_vals, "logp_values": logp_vals,
+        "token_lengths": token_lengths, "sa_values": sa_vals, "nn_distances": nn_distances,
     }
 
 
-# ── Generation + per-layer logit-lens extraction ─────────────────────────────
+# ── Autoregressive generation from layer k ────────────────────────────────────
 
-def generate_and_extract_layers(model, vocab, token_to_id, num_samples, device,
-                                temperature=1.0, top_p=0.9):
-    """
-    Generate molecules with the full model. For each generated molecule,
-    run ONE forward pass and extract per-layer predicted tokens via logit-lens.
-
-    Returns:
-        full_samples: list of SELFIES strings (from the full model)
-        per_layer_samples: dict mapping layer_idx -> list of SELFIES strings
-            layer 0 = embedding only, layer k = after k blocks
-        per_layer_probs: dict mapping layer_idx -> aggregated prob distribution (tensor)
-    """
+def generate_from_layer(model, vocab, token_to_id, n_layers, num_samples, device,
+                        temperature=1.0, top_p=0.9):
     bos_id = token_to_id["<BOS>"]
     eos_id = token_to_id["<EOS>"]
-    pad_id = token_to_id["<PAD>"]
     special_ids = {token_to_id.get(t) for t in ("<PAD>", "<BOS>", "<EOS>", "<UNK>")}
-    max_new_tokens = model.max_seq_len
-    n_layers = len(model.blocks)
 
-    full_samples = []
-    # per_layer_samples[k] will hold SELFIES decoded from layer k's argmax predictions
-    per_layer_samples = {k: [] for k in range(n_layers + 1)}
-    per_layer_probs = {k: torch.zeros(len(vocab)) for k in range(n_layers + 1)}
-    per_layer_token_counts = {k: 0 for k in range(n_layers + 1)}
-
+    samples = []
     for i in range(num_samples):
-        # 1. Generate with full model
-        ids = model.generate(
+        ids = model.generate_from_layer(
             bos_id=bos_id, eos_id=eos_id,
-            max_new_tokens=max_new_tokens,
+            n_layers=n_layers,
+            max_new_tokens=model.max_seq_len,
             temperature=temperature, top_p=top_p,
             device=device,
         )
         symbols = [vocab[tok_id] for tok_id in ids if tok_id not in special_ids]
-        full_samples.append("".join(symbols))
+        samples.append("".join(symbols))
+        if (i + 1) % 100 == 0:
+            print(f"      Generated {i + 1}/{num_samples}")
+    return samples
 
-        # 2. Single forward pass with logit-lens to get per-layer predictions
+
+# ── Logit-lens: per-layer prob distributions from full-model molecules ────────
+
+def compute_logit_lens(model, vocab, token_to_id, num_sequences, device):
+    """
+    Generate molecules with full model, then extract per-layer probability
+    distributions and entropy via logit-lens (single forward pass per molecule).
+
+    Returns:
+        per_layer_probs: dict[int, Tensor] — mean output prob distribution per layer
+        per_layer_entropy: dict[int, float] — mean entropy per layer
+    """
+    bos_id = token_to_id["<BOS>"]
+    eos_id = token_to_id["<EOS>"]
+    n_layers = len(model.blocks)
+
+    per_layer_probs = {k: torch.zeros(len(vocab)) for k in range(n_layers + 1)}
+    per_layer_entropy_sum = {k: 0.0 for k in range(n_layers + 1)}
+    per_layer_token_counts = {k: 0 for k in range(n_layers + 1)}
+
+    for i in range(num_sequences):
+        ids = model.generate(
+            bos_id=bos_id, eos_id=eos_id,
+            max_new_tokens=model.max_seq_len,
+            temperature=1.0, top_p=0.9,
+            device=device,
+        )
         ctx = torch.tensor([ids], dtype=torch.long, device=device)
         with torch.no_grad():
             all_probs = model.layer_probs(ctx)  # (n_layers+1, 1, T, vocab_size)
-        all_probs = all_probs[:, 0, :, :]  # (n_layers+1, T, vocab_size)
+        all_probs = all_probs[:, 0, :, :].cpu()  # (n_layers+1, T, vocab_size)
 
         T = len(ids)
-
         for k in range(n_layers + 1):
-            layer_probs_k = all_probs[k].cpu()  # (T, vocab_size)
-
-            # Accumulate mean probability distribution
-            per_layer_probs[k] += layer_probs_k.sum(dim=0)
+            p = all_probs[k]  # (T, vocab_size)
+            per_layer_probs[k] += p.sum(dim=0)
+            # Shannon entropy
+            ent = -(p * (p + 1e-12).log()).sum(dim=-1).mean().item()
+            per_layer_entropy_sum[k] += ent * T
             per_layer_token_counts[k] += T
 
-            # Take argmax at each position to form the "layer-k molecule"
-            predicted_ids = layer_probs_k.argmax(dim=-1).tolist()  # (T,)
+        if (i + 1) % 50 == 0:
+            print(f"      Logit-lens: {i + 1}/{num_sequences}")
 
-            # Decode: skip special tokens, join SELFIES symbols
-            layer_symbols = [vocab[tok_id] for tok_id in predicted_ids
-                           if tok_id not in special_ids]
-            per_layer_samples[k].append("".join(layer_symbols))
-
-        if (i + 1) % 100 == 0:
-            print(f"    Generated & analyzed {i + 1}/{num_samples}")
-
-    # Normalize probability distributions
+    # Normalize
+    per_layer_entropy = {}
     for k in range(n_layers + 1):
         if per_layer_token_counts[k] > 0:
             per_layer_probs[k] /= per_layer_token_counts[k]
+            per_layer_entropy[k] = per_layer_entropy_sum[k] / per_layer_token_counts[k]
+        else:
+            per_layer_entropy[k] = 0.0
 
-    return full_samples, per_layer_samples, per_layer_probs
+    return per_layer_probs, per_layer_entropy
 
 
 # ── Plotting ──────────────────────────────────────────────────────────────────
@@ -234,6 +288,8 @@ def plot_layer_evolution(results, model_label, out_dir):
         ("scaffold_novelty", "Scaffold Novelty", (0, 1.05)),
         ("fcd", "FCD (lower=better)", None),
         ("mean_token_length", "Mean Token Length", None),
+        ("mean_sa_score", "SA Score (lower=easier)", None),
+        ("lipinski_pass_rate", "Lipinski Pass Rate", (0, 1.05)),
     ]
 
     n_metrics = len(metrics)
@@ -268,8 +324,9 @@ def plot_layer_evolution(results, model_label, out_dir):
     print(f"Saved -> {out_dir / fname}")
 
 
-def plot_layer_prob_distributions(results, vocab, model_label, out_dir):
-    n = len(results)
+def plot_layer_prob_distributions(layer_probs, vocab, model_label, out_dir):
+    n = len(layer_probs)
+    layers = sorted(layer_probs.keys())
     ncols = min(4, n)
     nrows = (n + ncols - 1) // ncols
     fig, axes = plt.subplots(nrows, ncols, figsize=(5 * ncols, 4 * nrows))
@@ -278,11 +335,9 @@ def plot_layer_prob_distributions(results, vocab, model_label, out_dir):
     else:
         axes = axes.flatten()
 
-    for idx, r in enumerate(results):
+    for idx, k in enumerate(layers):
         ax = axes[idx]
-        probs = r.get("output_probs")
-        if probs is None:
-            continue
+        probs = layer_probs[k]
         top_k = 20
         top_vals, top_ids = torch.topk(probs, top_k)
         token_names = [vocab[i] for i in top_ids.tolist()]
@@ -290,18 +345,42 @@ def plot_layer_prob_distributions(results, vocab, model_label, out_dir):
         ax.set_yticks(range(top_k))
         ax.set_yticklabels(token_names, fontsize=7)
         ax.set_xlabel("Mean probability")
-        ax.set_title(f"{r['label']}", fontsize=9)
+        label = "emb" if k == 0 else f"L{k}"
+        ax.set_title(f"{label}", fontsize=9)
         ax.invert_yaxis()
 
     for idx in range(n, len(axes)):
         axes[idx].axis("off")
 
-    fig.suptitle(f"Output Prob Distribution Per Layer — {model_label}", fontsize=12, fontweight="bold")
+    fig.suptitle(f"Output Prob Distribution Per Layer (Logit Lens) — {model_label}",
+                 fontsize=12, fontweight="bold")
     fig.tight_layout()
     fname = f"layer_prob_distributions_{model_label.lower().replace(' ', '_')}.png"
     fig.savefig(out_dir / fname, dpi=150)
     plt.close(fig)
     print(f"Saved -> {out_dir / fname}")
+
+
+def plot_entropy(entropy_best, entropy_init, out_dir):
+    fig, ax = plt.subplots(figsize=(8, 5))
+    layers = sorted(entropy_best.keys())
+    labels = ["emb"] + [f"L{k}" for k in layers[1:]]
+
+    ax.plot(layers, [entropy_best[k] for k in layers],
+            marker="o", linewidth=2, label="Best ckpt", color="steelblue")
+    ax.plot(layers, [entropy_init[k] for k in layers],
+            marker="s", linewidth=2, label="Random init", color="coral")
+    ax.set_xticks(layers)
+    ax.set_xticklabels(labels)
+    ax.set_xlabel("Layer")
+    ax.set_ylabel("Mean entropy (nats)")
+    ax.set_title("Per-Layer Prediction Entropy (Logit Lens)\nLower = more confident")
+    ax.legend()
+    ax.grid(True, alpha=0.3)
+    fig.tight_layout()
+    fig.savefig(out_dir / "layer_entropy_comparison.png", dpi=150)
+    plt.close(fig)
+    print(f"Saved -> {out_dir / 'layer_entropy_comparison.png'}")
 
 
 def plot_comparison(best_results, init_results, out_dir):
@@ -341,53 +420,66 @@ def plot_comparison(best_results, init_results, out_dir):
     print(f"Saved -> {out_dir / 'layer_comparison.png'}")
 
 
-# ── Process one model (trained or init) ───────────────────────────────────────
+# ── Process one model ─────────────────────────────────────────────────────────
 
 def analyze_model(model, vocab, token_to_id, num_samples, device,
                   train_smi, train_scaffolds, ref_smiles, skip_fcd,
+                  train_fps, train_property_vals,
                   model_label, out_dir):
     n_layers = len(model.blocks)
-
-    print(f"\n  Generating {num_samples} molecules & extracting per-layer predictions ...")
-    full_samples, per_layer_samples, per_layer_probs = generate_and_extract_layers(
-        model, vocab, token_to_id, num_samples, device
-    )
-
-    # Save full-model samples
     tag = model_label.lower().replace(" ", "_")
-    (out_dir / f"samples_{tag}_full.txt").write_text("\n".join(full_samples), encoding="utf-8")
 
+    # ── Part 1: Autoregressive generation per layer (molecular quality) ───────
+    print(f"\n  Part 1: Autoregressive generation per layer ...")
     results = []
     for k in range(n_layers + 1):
         label = "emb" if k == 0 else f"L{k}"
-        print(f"\n  Evaluating layer {k}/{n_layers} ({label}) ...")
+        print(f"\n    Layer {k}/{n_layers} ({label}): generating {num_samples} molecules ...")
 
-        layer_samples = per_layer_samples[k]
+        samples = generate_from_layer(model, vocab, token_to_id, k, num_samples, device)
 
-        # Save per-layer samples
+        # Save samples
         (out_dir / f"samples_{tag}_layer{k}.txt").write_text(
-            "\n".join(layer_samples), encoding="utf-8")
+            "\n".join(samples), encoding="utf-8")
 
-        metrics = evaluate_selfies_list(layer_samples, train_smi, train_scaffolds,
-                                        ref_smiles, skip_fcd=skip_fcd)
+        print(f"    Evaluating ...")
+        metrics = evaluate_selfies_list(
+            samples, train_smi, train_scaffolds, ref_smiles,
+            train_fps=train_fps, train_property_vals=train_property_vals,
+            skip_fcd=skip_fcd,
+        )
 
-        print(f"  Validity={metrics['validity']:.3f}  Uniqueness={metrics['uniqueness']:.3f}  "
+        print(f"    Validity={metrics['validity']:.3f}  Uniqueness={metrics['uniqueness']:.3f}  "
               f"Novelty={metrics['novelty']:.3f}")
-        print(f"  QED={metrics['mean_qed']:.3f}  MW={metrics['mean_mw']:.1f}  "
+        print(f"    QED={metrics['mean_qed']:.3f}  MW={metrics['mean_mw']:.1f}  "
               f"logP={metrics['mean_logp']:.2f}")
-        print(f"  Diversity={metrics['tanimoto_diversity']:.3f}  "
+        print(f"    Diversity={metrics['tanimoto_diversity']:.3f}  "
               f"Scaffold_novelty={metrics['scaffold_novelty']:.3f}  "
               f"FCD={metrics['fcd']}")
-        print(f"  Token_length={metrics['mean_token_length']:.1f}")
+        print(f"    SA={metrics['mean_sa_score']}  Lipinski={metrics['lipinski_pass_rate']:.3f}  "
+              f"NN_dist={metrics['mean_nn_distance']}")
+        print(f"    Token_length={metrics['mean_token_length']:.1f}")
 
         results.append({
             "n_layers": k,
             "label": label,
             "metrics": metrics,
-            "output_probs": per_layer_probs[k],
         })
 
-    return results
+    # ── Part 2: Logit-lens (prob distributions + entropy) ─────────────────────
+    n_lens = min(100, num_samples)  # fewer needed for distribution stats
+    print(f"\n  Part 2: Logit-lens on {n_lens} full-model molecules ...")
+    layer_probs, layer_entropy = compute_logit_lens(
+        model, vocab, token_to_id, n_lens, device
+    )
+
+    # Attach to results
+    for r in results:
+        k = r["n_layers"]
+        r["output_probs"] = layer_probs[k]
+        r["entropy"] = layer_entropy[k]
+
+    return results, layer_probs, layer_entropy
 
 
 # ── Main ──────────────────────────────────────────────────────────────────────
@@ -418,16 +510,28 @@ def main():
     # Load training data
     train_path = Path(args.data_dir) / "train_selfies.txt"
     train_selfies = [s for s in train_path.read_text(encoding="utf-8").splitlines() if s.strip()]
-    print("Computing training SMILES and scaffolds ...")
+    print("Computing training SMILES, scaffolds, fingerprints, and properties ...")
     train_smi = set()
     train_scaffolds = set()
+    train_mols = []
     for s in train_selfies[:50000]:
         mol = selfies_to_mol(s)
         if mol:
             train_smi.add(canonical_smiles(mol))
             train_scaffolds.add(murcko_scaffold(mol))
+            train_mols.append(mol)
     ref_smiles = list(train_smi)
-    print(f"  {len(train_smi):,} training SMILES, {len(train_scaffolds):,} training scaffolds")
+
+    # Precompute training fingerprints and properties (reused across all layers)
+    train_fps = [AllChem.GetMorganFingerprintAsBitVect(m, radius=2, nBits=2048)
+                 for m in train_mols[:5000]]
+    train_property_vals = {
+        "qed": [QEDModule.qed(m) for m in train_mols[:5000]],
+        "mw": [Descriptors.MolWt(m) for m in train_mols[:5000]],
+        "logp": [Descriptors.MolLogP(m) for m in train_mols[:5000]],
+    }
+    print(f"  {len(train_smi):,} training SMILES, {len(train_scaffolds):,} scaffolds, "
+          f"{len(train_fps):,} fingerprints")
 
     # Load checkpoint
     ckpt = torch.load(args.checkpoint, map_location=device)
@@ -437,7 +541,8 @@ def main():
     # ── BEST CHECKPOINT ───────────────────────────────────────────────────────
     print(f"\n{'='*60}")
     print(f"PER-LAYER ANALYSIS — BEST CHECKPOINT ({n_total_layers} layers)")
-    print(f"  Using logit-lens: 1 generation pass, all layers extracted per molecule")
+    print(f"  Part 1: autoregressive generation per layer (quality metrics)")
+    print(f"  Part 2: logit-lens on full-model molecules (prob distributions)")
     print(f"{'='*60}")
 
     model_best = TransformerLM(
@@ -453,9 +558,10 @@ def main():
     model_best.load_state_dict(ckpt["model_state_dict"])
     model_best.eval()
 
-    best_results = analyze_model(
+    best_results, best_probs, best_entropy = analyze_model(
         model_best, vocab, token_to_id, args.num_samples, device,
         train_smi, train_scaffolds, ref_smiles, args.skip_fcd,
+        train_fps, train_property_vals,
         "Best Checkpoint", out_dir,
     )
     del model_best
@@ -477,32 +583,42 @@ def main():
     ).to(device)
     model_init.eval()
 
-    init_results = analyze_model(
+    init_results, init_probs, init_entropy = analyze_model(
         model_init, vocab, token_to_id, args.num_samples, device,
         train_smi, train_scaffolds, ref_smiles, args.skip_fcd,
+        train_fps, train_property_vals,
         "Random Init", out_dir,
     )
     del model_init
 
     # ── Save JSON ─────────────────────────────────────────────────────────────
-    def strip_raw(results):
+    def to_json(results):
         out = []
         for r in results:
             jr = {
                 "n_layers": r["n_layers"],
                 "label": r["label"],
+                "entropy": r.get("entropy"),
                 "metrics": {k: v for k, v in r["metrics"].items()
-                           if k not in ("qed_values", "mw_values", "logp_values", "token_lengths")},
+                           if k not in ("qed_values", "mw_values", "logp_values",
+                                        "token_lengths", "sa_values", "nn_distances")},
             }
+            if r.get("output_probs") is not None:
+                probs = r["output_probs"]
+                top_vals, top_ids = torch.topk(probs, min(30, len(probs)))
+                jr["output_prob_distribution"] = {
+                    vocab[i]: round(v, 6) for v, i in zip(top_vals.tolist(), top_ids.tolist())
+                }
             out.append(jr)
         return out
 
-    def full_results(results):
+    def to_json_full(results):
         out = []
         for r in results:
             jr = {
                 "n_layers": r["n_layers"],
                 "label": r["label"],
+                "entropy": r.get("entropy"),
                 "metrics": r["metrics"],
             }
             if r.get("output_probs") is not None:
@@ -514,25 +630,24 @@ def main():
             out.append(jr)
         return out
 
-    # Summary (compact)
     (out_dir / "layer_analysis.json").write_text(json.dumps({
-        "best_checkpoint": strip_raw(best_results),
-        "random_init": strip_raw(init_results),
+        "best_checkpoint": to_json(best_results),
+        "random_init": to_json(init_results),
     }, indent=2), encoding="utf-8")
     print(f"\nSaved summary JSON -> {out_dir / 'layer_analysis.json'}")
 
-    # Full (includes raw distributions and output prob distributions)
     (out_dir / "layer_analysis_full.json").write_text(json.dumps({
-        "best_checkpoint": full_results(best_results),
-        "random_init": full_results(init_results),
+        "best_checkpoint": to_json_full(best_results),
+        "random_init": to_json_full(init_results),
     }, indent=2), encoding="utf-8")
     print(f"Saved full JSON -> {out_dir / 'layer_analysis_full.json'}")
 
     # ── Plot ──────────────────────────────────────────────────────────────────
     plot_layer_evolution(best_results, "Best Checkpoint", out_dir)
     plot_layer_evolution(init_results, "Random Init", out_dir)
-    plot_layer_prob_distributions(best_results, vocab, "Best Checkpoint", out_dir)
-    plot_layer_prob_distributions(init_results, vocab, "Random Init", out_dir)
+    plot_layer_prob_distributions(best_probs, vocab, "Best Checkpoint", out_dir)
+    plot_layer_prob_distributions(init_probs, vocab, "Random Init", out_dir)
+    plot_entropy(best_entropy, init_entropy, out_dir)
     plot_comparison(best_results, init_results, out_dir)
 
     print(f"\nAll per-layer analysis saved to {out_dir}")

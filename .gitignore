@@ -1,14 +1,11 @@
 # ── Data ──────────────────────────────────────────────────────────────────────
 data/raw/
 data/processed/
+data/processed_druglike/
 data/visualizations/
 
-# ── Runs: keep logs/plots/analysis, ignore large binaries ────────────────────
-runs/*/checkpoints/*.pt
-runs/*/checkpoints/ckpt_best_extracted/
-runs/*/analysis/samples_*.txt
-runs/**/processed/
-*.sdf
+# ── Runs ─────────────────────────────────────────────────────────────────────
+runs/
 
 # ── Notebooks: keep sources, ignore executed outputs ──────────────────────────
 *_executed.ipynb
