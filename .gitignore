@@ -4,8 +4,25 @@ data/processed/
 data/processed_druglike/
 data/visualizations/
 
-# ── Runs ─────────────────────────────────────────────────────────────────────
+# ── Runs / checkpoints / generated molecules ──────────────────────────────────
 runs/
+
+# ── Analysis outputs ──────────────────────────────────────────────────────────
+analysis_for_presentation/
+generation_trace.json
+
+# ── Generated plots (project root) ────────────────────────────────────────────
+*.png
+*.svg
+*.pdf
+
+# ── Manim animation outputs ───────────────────────────────────────────────────
+media/
+manim_animation/Tex/
+manim_animation/images/
+manim_animation/texts/
+manim_animation/videos/
+manim_animation/__pycache__/
 
 # ── Notebooks: keep sources, ignore executed outputs ──────────────────────────
 *_executed.ipynb

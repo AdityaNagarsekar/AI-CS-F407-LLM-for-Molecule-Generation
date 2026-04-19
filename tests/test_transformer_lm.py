@@ -91,9 +91,11 @@ def test_logits_at_t_independent_of_future_tokens():
     logits_orig = model(x)
 
     x2 = x.clone()
-    x2[0, 4:] = torch.randint(1, VOCAB, (4,))
+    x2[0, 4:] = torch.randint(1, VOCAB, (4,))  # change positions 4-7
     logits_new = model(x2)
 
+    # Only the first 4 positions are checked; position 4+ can legitimately
+    # differ because they attend to the changed tokens.
     assert torch.allclose(logits_orig[0, :4], logits_new[0, :4], atol=1e-5)
 
 

@@ -442,7 +442,8 @@ def main():
             unique_ckpts.append((step, path, label))
     checkpoints = unique_ckpts
 
-    # Add initialization (random weights) at beginning
+    # Prepend step-0 (random init) as a baseline — path=None signals the evaluator
+    # to build a fresh model with the same config but without loading any weights.
     checkpoints.insert(0, (0, None, "init"))
 
     print(f"\nWill evaluate {len(checkpoints)} checkpoints:")

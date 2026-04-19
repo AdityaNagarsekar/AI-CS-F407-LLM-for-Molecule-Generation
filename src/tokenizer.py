@@ -22,6 +22,8 @@ import selfies as sf
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 PAD, UNK, BOS, EOS = "<PAD>", "<UNK>", "<BOS>", "<EOS>"
+# Special tokens always occupy IDs 0–3; PAD=0 must stay at index 0 because
+# nn.Embedding(padding_idx=0) zeros that row during training.
 SPECIAL_TOKENS: list[str] = [PAD, UNK, BOS, EOS]
 
 
@@ -33,6 +35,7 @@ def build_vocab(selfies_list: list[str]) -> list[str]:
     symbols: set[str] = set()
     for s in selfies_list:
         symbols.update(split_selfies(s))
+    # sorted() makes the vocab order deterministic across Python runs (sets are unordered).
     return list(SPECIAL_TOKENS) + sorted(symbols)
 
 

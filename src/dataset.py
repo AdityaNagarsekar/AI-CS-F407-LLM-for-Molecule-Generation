@@ -26,9 +26,11 @@ class SelfiesDataset(Dataset):
         return len(self.sequences)
 
     def __getitem__(self, idx: int) -> tuple[torch.Tensor, torch.Tensor]:
+        # Slice max_seq_len+1 so that after the one-position shift we still
+        # get exactly max_seq_len input/target tokens.
         seq = self.sequences[idx][: self.max_seq_len + 1]
-        x = seq[:-1]
-        y = seq[1:]
+        x = seq[:-1]   # input:  BOS … token_{T-1}
+        y = seq[1:]    # target: token_1 … EOS  (predict next token at every step)
         pad_len = self.max_seq_len - len(x)
         x = x + [self.pad_id] * pad_len
         y = y + [self.pad_id] * pad_len

@@ -1,3 +1,9 @@
+"""Tests for the BPE-based SMILES tokenizer in tokenizer/ (not src/tokenizer.py).
+
+tokenizer/ is a separate, learnable BPE tokenizer that operates on raw SMILES
+strings. src/tokenizer.py is the simpler SELFIES symbol tokenizer used for
+actual model training. Both coexist in the repo.
+"""
 import sys
 from pathlib import Path
 

@@ -51,7 +51,8 @@ def test_causal_mask_future_tokens_do_not_affect_past():
     x_perturbed[0, -1] = torch.randn(32)
     out_perturbed = attn(x_perturbed)
 
-    # All positions except the last should be identical
+    # Check all but the last position.  The last position CAN see itself (it
+    # attends to position T-1 which we changed), so it is legitimately different.
     assert torch.allclose(out_original[0, :-1], out_perturbed[0, :-1], atol=1e-5)
 
 

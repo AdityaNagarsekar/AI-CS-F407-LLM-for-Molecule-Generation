@@ -61,6 +61,9 @@ def compute_fcd(gen_smiles: list[str], ref_smiles: list[str], n_ref: int = 10_00
     Fréchet ChemNet Distance between generated and reference SMILES.
     Lower is better (0 = identical distributions).
     Returns None if fcd is not installed or inputs are too small.
+
+    n_ref caps the reference set size — FCD is expensive and 10k samples is
+    sufficient to estimate the training distribution accurately.
     """
     if not _FCD_AVAILABLE:
         return None

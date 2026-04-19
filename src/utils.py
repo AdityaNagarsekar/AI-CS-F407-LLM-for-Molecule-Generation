@@ -12,11 +12,13 @@ def load_config(path: str) -> dict:
 
 
 def load_vocab(data_dir: str) -> list[str]:
+    # Returns the vocab as a list; the list index IS the token ID.
     path = Path(data_dir) / "vocab.json"
     return json.loads(path.read_text(encoding="utf-8"))
 
 
 def set_seed(seed: int) -> None:
+    # Seeds Python, NumPy, and PyTorch (CPU + all GPUs) for reproducibility.
     import torch
     random.seed(seed)
     np.random.seed(seed)

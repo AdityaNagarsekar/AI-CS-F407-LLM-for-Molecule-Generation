@@ -107,8 +107,9 @@ def classify_head(attn_matrix, tokens):
             entropy / max(causal_max_entropy, eps)
         )
 
-    # Classify based on strongest signal.
+    # Classify based on strongest signal (first match wins — order matters).
     # Thresholds are calibrated for causal LMs on ~20-50 token SELFIES sequences.
+    # "global" is the fallback when no other signal is dominant.
     label = "global"
     confidence = patterns["global_entropy_ratio"]
 

@@ -69,6 +69,7 @@ def test_lr_midpoint_between_base_and_min():
 
 
 def test_no_warmup_starts_at_base_lr():
+    # When warmup_steps=0, step 0 already satisfies step >= warmup_steps, so the
+    # cosine branch applies with progress=0, which evaluates to exactly base_lr.
     lr = get_lr(0, warmup_steps=0, max_steps=100, base_lr=BASE_LR, min_lr=MIN_LR)
-    # step 0 >= warmup_steps (0), so cosine applies; progress = 0 → lr = base_lr
     assert lr == pytest.approx(BASE_LR)

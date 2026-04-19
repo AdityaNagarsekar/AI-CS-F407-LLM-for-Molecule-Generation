@@ -47,7 +47,10 @@ def test_attn_weights_sum_to_one_per_row():
     w = attn._attn_weights  # (1, 4, T, T) — upper triangle is 0 due to causal mask
     T = 5
     for t in range(T):
-        row_sum = w[0, :, t, :t+1].sum(dim=-1)  # sum over attended positions
+        # Slice only the causal window [:t+1] because future positions are masked
+        # to -inf before softmax, so their contribution is exactly 0 and should
+        # not be included when verifying the probability sum.
+        row_sum = w[0, :, t, :t+1].sum(dim=-1)  # (n_heads,)
         assert torch.allclose(row_sum, torch.ones(4), atol=1e-5), \
             f"Row {t} does not sum to 1: {row_sum}"
 

@@ -72,7 +72,11 @@ def test_layer_probs_no_nan():
 
 
 def test_layer_probs_final_layer_matches_forward():
-    """Last layer of layer_probs should match the softmax of forward()."""
+    """Last layer of layer_probs should match the softmax of forward().
+
+    This verifies that layer_probs() uses the same ln_f + lm_head path as
+    the normal forward pass — not a separate projection.
+    """
     model = make_model()
     ids = torch.randint(1, VOCAB, (1, 5))
     probs = model.layer_probs(ids)           # (n_layers+1, 1, T, vocab)

@@ -57,17 +57,20 @@ def test_block_no_nan():
 
 
 def test_block_residual_connection_active():
-    """With zero-init'd linear weights the block output should stay close to input."""
+    """With zero-init'd linear weights the block output should stay close to input.
+
+    Because the pre-norm block computes x = x + f(LN(x)), if f always outputs 0
+    (all weights zero) then the residual stream carries x unchanged.  This
+    confirms the residual connection is wired correctly.
+    """
     torch.manual_seed(7)
     block = TransformerBlock(d_model=32, n_heads=4, ffn_dim=64, dropout=0.0)
-    # Zero out all linear weights so the block contributes zero → output == input
     for m in block.modules():
         if hasattr(m, "weight") and m.weight is not None:
             torch.nn.init.zeros_(m.weight)
         if hasattr(m, "bias") and m.bias is not None:
             torch.nn.init.zeros_(m.bias)
     x = torch.randn(1, 4, 32)
-    # With zero weights, attention and FFN outputs are 0, so block(x) ≈ x
     out = block(x)
     assert torch.allclose(out, x, atol=1e-5)
 

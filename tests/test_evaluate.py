@@ -24,8 +24,9 @@ def test_valid_selfies_returns_mol():
 
 
 def test_selfies_to_mol_no_crash_on_garbage():
-    # The selfies library is permissive and decodes unknown chars as no-ops,
-    # so garbage may still produce a mol. The contract is: no exception raised.
+    # The selfies library silently drops unrecognised characters rather than
+    # raising, so garbage input may decode to a valid (but meaningless) molecule.
+    # The contract tested here is "no exception", not "returns None".
     result = selfies_to_mol("this_is_not_selfies!!!")
     assert result is None or result is not None  # either outcome is valid
 

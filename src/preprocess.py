@@ -17,6 +17,7 @@ from pathlib import Path
 import selfies as sf
 from rdkit import Chem, RDLogger
 
+# Suppress RDKit's noisy sanitization warnings printed to stderr.
 RDLogger.DisableLog("rdApp.*")
 
 # Allow running as `python src/preprocess.py` from project root
@@ -27,6 +28,8 @@ def smiles_to_selfies(smi: str) -> str | None:
     mol = Chem.MolFromSmiles(smi)
     if mol is None:
         return None
+    # Canonicalize before encoding so that two SMILES for the same molecule
+    # (e.g. "CCO" and "OCC") produce identical SELFIES and are deduplicated.
     canonical = Chem.MolToSmiles(mol, canonical=True)
     try:
         return sf.encoder(canonical)

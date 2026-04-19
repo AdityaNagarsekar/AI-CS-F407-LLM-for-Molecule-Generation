@@ -50,6 +50,7 @@ class TransformerLM(nn.Module):
         self._init_weights()
 
     def _init_weights(self) -> None:
+        # std=0.02 matches GPT-2; keeps activations well-scaled at init for deep nets.
         for module in self.modules():
             if isinstance(module, nn.Linear):
                 # Skip the weight-tied head — its weight is token_emb.weight and
@@ -62,6 +63,7 @@ class TransformerLM(nn.Module):
             elif isinstance(module, nn.Embedding):
                 nn.init.normal_(module.weight, std=0.02)
                 if module.padding_idx is not None:
+                    # Zero the pad vector so PAD tokens contribute zero to the sum.
                     module.weight.data[module.padding_idx].zero_()
 
     def forward(self, input_ids: torch.Tensor) -> torch.Tensor:
@@ -158,7 +160,10 @@ class TransformerLM(nn.Module):
         return ids
 
     def forward_partial(self, input_ids: torch.Tensor, n_layers: int) -> torch.Tensor:
-        """Forward through only the first ``n_layers`` blocks (0 = embedding only)."""
+        """Forward through only the first ``n_layers`` blocks (0 = embedding only).
+
+        Used by generate_from_layer() to ablate layer depth at inference time.
+        """
         B, T = input_ids.shape
         positions = torch.arange(T, device=input_ids.device)
         x = self.token_emb(input_ids) + self.pos_emb(positions)
@@ -178,7 +183,11 @@ class TransformerLM(nn.Module):
         top_p: float = 0.9,
         device: str = "cpu",
     ) -> list[int]:
-        """Generate using only the first ``n_layers`` transformer blocks."""
+        """Generate using only the first ``n_layers`` transformer blocks.
+
+        Enables layer-ablation experiments: pass n_layers=0..N to measure how
+        much each additional layer contributes to molecular quality.
+        """
         self.eval()
         ids: list[int] = [bos_id]
 

@@ -20,9 +20,10 @@ class MultiHeadCausalSelfAttention(nn.Module):
         super().__init__()
         assert d_model % n_heads == 0, "d_model must be divisible by n_heads"
         self.n_heads = n_heads
-        self.head_dim = d_model // n_heads
+        self.head_dim = d_model // n_heads  # each head sees a d_model/n_heads slice
 
-        # Separate projection matrices — no bias, following GPT convention
+        # Separate projection matrices — no bias, following GPT convention.
+        # Single fused QKV would be faster but separate is easier to inspect.
         self.W_q = nn.Linear(d_model, d_model, bias=False)
         self.W_k = nn.Linear(d_model, d_model, bias=False)
         self.W_v = nn.Linear(d_model, d_model, bias=False)

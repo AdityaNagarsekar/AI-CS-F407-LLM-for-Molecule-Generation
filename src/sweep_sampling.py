@@ -396,8 +396,8 @@ def main():
         samples = generate(model, vocab, token_to_id, args.num_samples,
                            device, temp, top_p)
 
-        # Save raw SELFIES for every combination — needed for FCD and any
-        # post-hoc metric computation
+        # Save raw SELFIES for every combination.  FCD requires the full SMILES
+        # list and cannot be recomputed from the scalar metrics alone.
         tag = f"temp{temp}_topp{top_p}"
         (samples_dir / f"samples_{tag}.txt").write_text(
             "\n".join(samples), encoding="utf-8")

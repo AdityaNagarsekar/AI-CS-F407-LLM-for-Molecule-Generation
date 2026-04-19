@@ -5,7 +5,11 @@ from .attention import MultiHeadCausalSelfAttention
 
 
 class FeedForward(nn.Module):
-    """Position-wise feed-forward network: Linear -> GELU -> Linear."""
+    """Position-wise feed-forward network: Linear(d→4d) -> GELU -> Linear(4d→d).
+
+    The 4× expansion (ffn_dim = 4 * d_model) follows the original Transformer paper.
+    GELU is used instead of ReLU following GPT-2.
+    """
 
     def __init__(self, d_model: int, ffn_dim: int, dropout: float = 0.1):
         super().__init__()

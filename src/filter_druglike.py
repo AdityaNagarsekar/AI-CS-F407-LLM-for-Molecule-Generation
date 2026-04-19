@@ -154,7 +154,8 @@ def main():
               f"lipinski_fail={stats['lipinski_fail']}  sa_fail={stats['sa_fail']}")
         total_kept += stats["kept"]
 
-    # Copy vocab unchanged — same token set as the pretrained model
+    # Copy vocab unchanged — fine-tuning reuses the pretrained token embeddings,
+    # so the vocab (and therefore token IDs) must stay identical.
     vocab_src = data_dir / "vocab.json"
     if vocab_src.exists():
         shutil.copy(vocab_src, out_dir / "vocab.json")

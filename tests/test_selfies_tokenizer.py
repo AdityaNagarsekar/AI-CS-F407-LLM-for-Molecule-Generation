@@ -1,4 +1,8 @@
-"""Tests for src/tokenizer.py (SELFIES symbol-level tokenizer)."""
+"""Tests for src/tokenizer.py (SELFIES symbol-level tokenizer).
+
+Each SELFIES token like [C] or [Branch1] is already an atomic unit, so no BPE
+is needed — the vocab is simply the union of all symbols seen in training data.
+"""
 import json
 import sys
 from pathlib import Path

@@ -522,7 +522,8 @@ def main():
             train_mols.append(mol)
     ref_smiles = list(train_smi)
 
-    # Precompute training fingerprints and properties (reused across all layers)
+    # Precompute training fingerprints and properties once and reuse across all
+    # layer counts — recomputing per layer would multiply run time by n_layers+1.
     train_fps = [AllChem.GetMorganFingerprintAsBitVect(m, radius=2, nBits=2048)
                  for m in train_mols[:5000]]
     train_property_vals = {

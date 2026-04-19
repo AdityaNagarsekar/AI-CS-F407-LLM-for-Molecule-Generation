@@ -57,11 +57,12 @@ def test_output_length_equals_max_seq_len(tmp_path):
 
 
 def test_short_sequence_is_padded(tmp_path):
-    seq = [2, 5, 3]          # only 3 tokens
+    seq = [2, 5, 3]          # 3 tokens: BOS, one chemical token, EOS
     f = _write_encoded(tmp_path / "enc.json", [seq])
     ds = SelfiesDataset(str(f), max_seq_len=8, pad_id=PAD_ID)
     x, y = ds[0]
-    # After shift: x=[2,5], y=[5,3] — 2 real tokens, 6 pad positions
+    # After the one-step shift: x=[2,5], y=[5,3] — 2 real positions, 6 padded.
+    # The loss ignores padded positions via CrossEntropyLoss(ignore_index=pad_id).
     assert x[2:].tolist() == [PAD_ID] * 6
     assert y[2:].tolist() == [PAD_ID] * 6
 
