@@ -1,0 +1,2 @@
+PAD, UNK, BOS, EOS = "<PAD>", "<UNK>", "<BOS>", "<EOS>"
+SPECIAL_TOKENS = [PAD, UNK, BOS, EOS]

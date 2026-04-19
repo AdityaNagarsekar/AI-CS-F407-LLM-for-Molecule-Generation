@@ -1,33 +1,226 @@
-# Molecule Generation with a From-Scratch Transformer LLM
+# Novel Molecule Generation with a Decoder-only Transformer
 
-This project implements a **decoder-only Transformer language model from scratch** and applies it to **de novo molecular generation**. The model is trained on molecules from the ZINC database, represented as **SELFIES strings**, and evaluated using standard cheminformatics metrics.
-
-The goal is to treat **molecules as a language**, learn the statistical structure of chemical space, and generate **novel, valid, and drug-like molecules**.
+A GPT-style Transformer language model trained from scratch on the ZINC database to generate novel drug-like molecules using the **SELFIES** molecular representation. The model learns a probability distribution over chemical space and samples new molecules autoregressively. A fine-tuning stage further biases generation toward synthesisable, high-QED drug candidates.
 
 ---
 
-## Project Overview
+## Highlights
 
-| Component      | Description                                             |
-| -------------- | ------------------------------------------------------- |
-| Model          | Decoder-only Transformer (GPT-style) built from scratch |
-| Representation | SELFIES (robust molecular string format)                |
-| Dataset        | ZINC drug-like molecules                                |
-| Task           | Unconditional molecule generation                       |
-| Evaluation     | Validity, novelty, diversity, and drug-likeness metrics |
+- **100% chemical validity** — guaranteed by construction via SELFIES encoding
+- **12.7 M parameter** decoder-only Transformer, built entirely from scratch (no Hugging Face)
+- Fine-tuning on a curated drug-like subset raises QED ≥ 0.84 rate from **27.6% → 68.6%** and SA ≤ 2.5 rate from **39.8% → 89.6%**
+- Comprehensive interpretability analysis: logit-lens, attention head classification, layer ablation, and sampling sweeps
 
 ---
 
-## Concept
+## Results
 
-Molecules are converted from graphs → **SMILES** → **SELFIES**, then modeled as token sequences.
-The Transformer learns:
+### Base model (4-layer, 12.7 M params, trained on 199k ZINC molecules)
 
-$$
-P(\text{molecule}) = \prod_t P(x_t \mid x_{<t})
-$$
+| Metric | Value |
+|---|---|
+| Validity | 100% |
+| Uniqueness | 100% |
+| Novelty | 100% |
+| Mean QED | 0.751 |
+| Mean SA Score | 2.82 |
+| Lipinski pass | 98.0% |
+| QED ≥ 0.84 | 27.6% |
+| SA ≤ 2.5 | 39.8% |
+| Tanimoto diversity | ~0.87 |
+| FCD | 3.92 |
 
-Generation samples new molecules from this learned distribution.
+### Base vs fine-tuned (fine-tuned for 5k steps on 12k drug-like molecules)
+
+| Metric | Base | Fine-tuned | Δ |
+|---|---|---|---|
+| Mean QED | 0.751 | **0.857** | +14% |
+| Mean SA Score | 2.82 | **2.09** | −26% |
+| QED ≥ 0.84 | 27.6% | **68.6%** | +148% |
+| SA ≤ 2.5 | 39.8% | **89.6%** | +125% |
+| Lipinski pass | 98.0% | **99.4%** | +1.4 pp |
+| Validity | 100% | 100% | — |
+
+---
+
+## Pretrained Checkpoints
+
+Download the trained model checkpoints from Google Drive (no need to re-train):
+
+**[Download checkpoints](https://drive.google.com/drive/folders/1FUE9_tLywtVjf0liE-cbkm7qiIgMgM-U?usp=sharing)**
+
+Place them so the paths match:
+```
+runs/
+├── zinc_selfies_4x512/checkpoints/ckpt_best.pt          # base model
+└── zinc_selfies_4x512_druglike/checkpoints/ckpt_best.pt # fine-tuned model
+```
+
+---
+
+## Installation
+
+**Requirements:** Python ≥ 3.10, PyTorch ≥ 2.0, RDKit.
+
+```bash
+conda create -n molgen python=3.10 -y
+conda activate molgen
+conda install -c conda-forge rdkit -y
+
+# macOS (MPS)
+pip install torch torchvision torchaudio
+
+# Linux / Windows (CUDA 12.1)
+# pip install torch torchvision torchaudio --index-url https://download.pytorch.org/whl/cu121
+
+pip install selfies fcd matplotlib numpy pyyaml pytest jupyter py3Dmol
+```
+
+> **macOS (VS Code / Jupyter):** to permanently fix the `OMP: Error #15` crash, add a `sitecustomize.py` to the conda env:
+> ```bash
+> echo 'import os; os.environ.setdefault("KMP_DUPLICATE_LIB_OK", "TRUE")' \
+>   >> $(python -c "import site; print(site.getsitepackages()[0])")/sitecustomize.py
+> ```
+
+### Demo notebook (VS Code)
+
+Register the conda environment as a Jupyter kernel so VS Code can find it:
+
+```bash
+conda activate molgen
+python -m ipykernel install --user --name molgen --display-name "Python (molgen)"
+```
+
+Then open `demo.ipynb`, select **Python (molgen)** as the kernel, and run all cells.
+
+---
+
+## Quick Start
+
+```bash
+# 1. Download ZINC (~249k molecules)
+mkdir -p data/raw
+curl -L https://raw.githubusercontent.com/aspuru-guzik-group/chemical_vae/master/models/zinc_properties/250k_rndm_zinc_drugs_clean_3.csv \
+     -o data/raw/zinc_raw.csv
+tail -n +2 data/raw/zinc_raw.csv | cut -d',' -f1 | tr -d '"' > data/raw/zinc_smiles.txt
+
+# 2. Preprocess: SMILES → SELFIES, deduplicate, 80/10/10 split
+python src/preprocess.py --input data/raw/zinc_smiles.txt --output_dir data/processed
+
+# 3. Build vocabulary and encode sequences
+python src/tokenizer.py --data_dir data/processed
+
+# 4. Smoke test (~30 s)
+python src/train.py --config configs/smoke.yaml --run_name smoke
+
+# 5. Train base model (~8–12 h on Apple MPS, ~3–4 h on a single GPU)
+python src/train.py --config configs/small.yaml --run_name zinc_selfies_4x512
+
+# 6. Generate and evaluate
+python src/sample.py \
+  --checkpoint runs/zinc_selfies_4x512/checkpoints/ckpt_best.pt \
+  --num_samples 1000 --out_file runs/zinc_selfies_4x512/samples.txt
+
+python src/evaluate.py \
+  --samples runs/zinc_selfies_4x512/samples.txt \
+  --train_data data/processed/train_selfies.txt
+```
+
+---
+
+## Fine-tuning for Drug-likeness
+
+```bash
+# 1. Filter to drug-like subset (QED ≥ 0.6, SA ≤ 4.0, Lipinski Ro5)
+python src/filter_druglike.py          # outputs data/processed_druglike/
+
+# 2. Encode with the original vocabulary (must not rebuild — preserves token IDs)
+python src/tokenizer.py --data_dir data/processed_druglike
+
+# 3. Fine-tune (warm-started from base checkpoint)
+python src/train.py \
+  --config configs/finetune.yaml \
+  --run_name zinc_selfies_4x512_druglike \
+  --resume runs/zinc_selfies_4x512/checkpoints/ckpt_best.pt \
+  --reset_lr
+```
+
+Key differences from base training: learning rate 10× lower (3 × 10⁻⁵), stronger regularisation (dropout 0.15, weight decay 0.05), best checkpoint reached at step 1,300 of 5,000.
+
+---
+
+## Analysis
+
+A full interpretability and evaluation suite is available. Run everything at once:
+
+```bash
+python src/run_all_analysis.py --skip_fcd --out_dir runs/analysis_full --num_samples 500
+python src/compute_fcd_posthoc.py   --analysis_dir runs/analysis_full
+python src/compute_posthoc_extras.py --analysis_dir runs/analysis_full
+python src/regenerate_plots.py      --analysis_dir runs/analysis_full
+```
+
+Or run individual scripts:
+
+| Script | What it measures |
+|---|---|
+| `analyze_checkpoints.py` | Metric evolution across training checkpoints (init → best) |
+| `analyze_layers.py` | Per-layer quality via layer ablation + logit-lens entropy |
+| `analyze_autoregressive.py` | Prediction entropy at each generation step × layer depth |
+| `analyze_attention.py` | Attention head classification and per-head heatmaps |
+| `sweep_sampling.py` | Temperature × top-p grid search over generation quality |
+| `compare_models.py` | Side-by-side property distributions: base vs fine-tuned |
+| `compute_fcd_posthoc.py` | Fréchet ChemNet Distance on all saved sample files |
+| `compute_posthoc_extras.py` | TPSA, Veber pass, ring count, NN Tanimoto similarity |
+
+Re-run specific failed tasks:
+
+```bash
+python src/run_all_analysis.py --skip_fcd --only sweep_base sweep_finetuned
+python src/run_all_analysis.py --skip_fcd --only layers_base --force   # force re-run
+```
+
+---
+
+## Model Architecture
+
+```
+Input IDs  (B, T)
+    ↓
+Token Embedding  (vocab_size → d_model)   ← weight-tied with LM head
+  + Positional Embedding  (learned, T positions)
+    ↓  Dropout
+[TransformerBlock × n_layers]
+    ├── LayerNorm → Multi-head causal self-attention → residual
+    └── LayerNorm → FFN: Linear(d→4d) → GELU → Linear(4d→d) → residual
+    ↓
+Final LayerNorm  →  LM Head  (d_model → vocab_size)
+```
+
+**Hyperparameters** (`configs/small.yaml`, primary run):
+
+| | |
+|---|---|
+| Layers | 4 |
+| d_model | 512 |
+| Attention heads | 8 |
+| FFN dimension | 2,048 |
+| Context length | 128 tokens |
+| Dropout | 0.10 |
+| Positional encoding | Learned |
+| **Total parameters** | **12.7 M** |
+
+**Training** (`configs/small.yaml`):
+
+| | Base | Fine-tune |
+|---|---|---|
+| Dataset | 199,565 ZINC molecules | 12,470 drug-like molecules |
+| Steps | 47,300 (best at 45,000) | 5,000 (best at 1,300) |
+| Batch size | 128 | 64 |
+| Learning rate | 3 × 10⁻⁴ | 3 × 10⁻⁵ |
+| LR schedule | Linear warmup (1k steps) + cosine decay | Linear warmup (50 steps) + cosine decay |
+| Weight decay | 0.01 | 0.05 |
+| Best val loss | 0.6066 (PPL 1.83) | 0.5153 |
 
 ---
 
@@ -35,304 +228,86 @@ Generation samples new molecules from this learned distribution.
 
 ```
 .
-├── data/
-│   ├── raw/                # Raw ZINC SMILES (not tracked)
-│   ├── processed/          # Tokenized SELFIES datasets
-│   └── vocab.json
+├── configs/
+│   ├── small.yaml          # Primary: 4L × 512d, 75k steps
+│   ├── finetune.yaml       # Fine-tune: 4L × 512d, 5k steps, drug-like data
+│   ├── base.yaml           # 8L × 512d (larger ablation)
+│   └── smoke.yaml          # 2L × 64d — pipeline smoke test (~30 s)
 │
 ├── src/
-│   ├── preprocess.py       # SMILES cleaning + SELFIES conversion
-│   ├── tokenizer.py
-│   ├── dataset.py
 │   ├── model/
-│   │   ├── attention.py
-│   │   ├── block.py
-│   │   └── transformer_lm.py
-│   ├── train.py
-│   ├── sample.py
-│   ├── evaluate.py
-│   ├── plot_eval.py
-│   └── utils.py
+│   │   ├── attention.py            # Multi-head causal self-attention
+│   │   ├── block.py                # Pre-norm Transformer block
+│   │   └── transformer_lm.py      # Decoder-only LM: forward, generate, layer_probs
+│   │
+│   ├── preprocess.py               # SMILES → SELFIES, dedup, train/val/test split
+│   ├── tokenizer.py                # SELFIES vocabulary + sequence encoding
+│   ├── dataset.py                  # PyTorch Dataset (next-token prediction pairs)
+│   ├── utils.py                    # Shared helpers: load_config, load_vocab, set_seed
+│   ├── train.py                    # Training loop: warmup LR, AdamW, checkpointing
+│   ├── sample.py                   # Autoregressive generation (temperature + top-p)
+│   ├── evaluate.py                 # Validity, novelty, diversity, FCD metrics
+│   ├── filter_druglike.py          # QED/SA/Lipinski filter for fine-tuning data
+│   │
+│   ├── analyze_checkpoints.py      # Metric evolution across training checkpoints
+│   ├── analyze_layers.py           # Layer ablation + logit-lens analysis
+│   ├── analyze_autoregressive.py   # Step-wise entropy heatmap per layer depth
+│   ├── analyze_attention.py        # Attention head classification + heatmaps
+│   ├── compare_models.py           # Base vs fine-tuned property comparison
+│   ├── sweep_sampling.py           # Temperature × top-p hyperparameter sweep
+│   │
+│   ├── run_all_analysis.py         # Master pipeline (crash-safe, done-file skip)
+│   ├── compute_fcd_posthoc.py      # Post-hoc FCD on all saved sample files
+│   ├── compute_posthoc_extras.py   # Post-hoc TPSA, Veber, NN Tanimoto
+│   ├── regenerate_plots.py         # Re-render all plots from JSON
+│   │
+│   ├── plot_eval.py                # Loss curves + property distribution plots
+│   ├── visualize_attention.py      # Per-head attention heatmap helpers
+│   ├── visualize_layer_probs.py    # Logit-lens probability visualisation
+│   ├── visualize_samples.py        # 2D molecule grid rendering
+│   └── extract_generation_trace.py # Layer-by-layer generation trace for animation
 │
-├── configs/
-│   └── base.yaml
+├── tokenizer/                      # Standalone SMILES BPE tokenizer (experimental)
+├── tests/                          # pytest suite (13 test files)
 │
-├── runs/
-│   └── <run_name>/
-│       ├── checkpoints/
-│       ├── train_log.jsonl
-│       ├── eval_log.jsonl
-│       └── plots/
+├── manim_animation/
+│   └── molecule_generation.py      # Manim animation of the generation process
 │
-└── README.md
+├── explore_data.ipynb              # Interactive dataset explorer
+├── demo.ipynb                      # End-to-end demo: generate → evaluate → visualise
+└── requirements.txt
 ```
 
 ---
 
-## ⚙️ Installation
+## Design Notes
 
-### Requirements
+**Why SELFIES?** Every SELFIES string decodes to a chemically valid molecule by construction. This removes the need to handle invalid outputs and ensures validity is always 100%, letting evaluation focus on drug-likeness and diversity rather than syntactic correctness.
 
-* Python ≥ 3.9
-* PyTorch ≥ 2.0
-* RDKit
-* selfies
-* numpy, matplotlib
+**Weight tying.** The token embedding matrix and the LM head output projection share weights. This reduces parameters and keeps the input/output token representations consistent.
 
-### Setup
+**Logit-lens.** At each transformer block, the intermediate hidden state is projected through the final LayerNorm and LM head to produce a vocabulary distribution. This reveals how the model's token predictions evolve layer by layer without requiring separate probes.
+
+**Post-hoc FCD.** FCD requires loading a separate ChemNet model (~30 s per call). It is skipped during generation and computed once across all saved sample files with `compute_fcd_posthoc.py`.
+
+**Fine-tuning vocabulary.** The fine-tuning data must be encoded with the original `vocab.json`. Rebuilding the vocabulary would reassign token integer IDs and corrupt the pre-trained embeddings.
+
+---
+
+## Tests
 
 ```bash
-conda create -n molgen python=3.10
-conda activate molgen
-conda install -c conda-forge rdkit
-pip install torch torchvision torchaudio --index-url https://download.pytorch.org/whl/cu121
-pip install selfies matplotlib numpy
+pytest -v
 ```
+
+Tests for `preprocess.py` and `evaluate.py` require RDKit and are automatically skipped if it is not installed.
 
 ---
 
-## Quickstart (Small Run)
-
-This runs a small configuration end-to-end on a tiny subset to verify the pipeline.
-
-```bash
-python src/preprocess.py \
-  --input data/raw/zinc_smiles.txt \
-  --output_dir data/processed \
-  --max_len 80 \
-  --max_samples 50000
-
-python src/tokenizer.py --data_dir data/processed
-
-python src/train.py \
-  --config configs/base.yaml \
-  --run_name quickstart_small
-
-python src/sample.py \
-  --checkpoint runs/quickstart_small/checkpoints/ckpt.pt \
-  --num_samples 1000 \
-  --out_file runs/quickstart_small/samples.txt
-
-python src/evaluate.py \
-  --samples runs/quickstart_small/samples.txt \
-  --train_data data/processed/train_selfies.txt
-```
-
-Expected outputs:
-
-* `runs/quickstart_small/train_log.jsonl`
-* `runs/quickstart_small/samples.txt`
-* `runs/quickstart_small/eval_log.jsonl`
-
----
-
-## Data Pipeline
-
-### Step 1 — Download ZINC SMILES
-
-Place raw SMILES file into:
-
-```
-data/raw/zinc_smiles.txt
-```
-
-Note: ZINC is a curated database with its own licensing and usage terms. Please use the dataset according to the ZINC license and cite it appropriately in academic work.
-
-### Step 2 — Preprocess
-
-```bash
-python src/preprocess.py \
-  --input data/raw/zinc_smiles.txt \
-  --output_dir data/processed \
-  --max_len 120
-```
-
-This performs:
-
-* SMILES sanitization (RDKit)
-* Deduplication
-* Conversion to SELFIES
-* Train/val/test split
-
----
-
-## Tokenization
-
-```bash
-python src/tokenizer.py \
-  --data_dir data/processed
-```
-
-Produces:
-
-* `vocab.json`
-* Tokenized datasets
-
----
-
-## Model Architecture
-
-| Parameter           | Value   |
-| ------------------- | ------- |
-| Layers              | 8       |
-| d_model             | 512     |
-| Heads               | 8       |
-| FFN dim             | 2048    |
-| Context length      | 256     |
-| Dropout             | 0.1     |
-| Positional encoding | Learned |
-
----
-
-## Training
-
-```bash
-python src/train.py \
-  --config configs/base.yaml \
-  --run_name zinc_selfies_8x512
-```
-
-Training logs:
-
-```
-runs/zinc_selfies_8x512/train_log.jsonl
-```
-
-Tip: If you want to override config values from the CLI, see `configs/base.yaml` for available fields.
-
----
-
-## Sampling Molecules
-
-```bash
-python src/sample.py \
-  --checkpoint runs/zinc_selfies_8x512/checkpoints/ckpt.pt \
-  --num_samples 10000 \
-  --temperature 1.0 \
-  --top_p 0.9 \
-  --out_file runs/zinc_selfies_8x512/samples.txt
-```
-
----
-
-## Evaluation
-
-```bash
-python src/evaluate.py \
-  --samples runs/zinc_selfies_8x512/samples.txt \
-  --train_data data/processed/train_selfies.txt
-```
-
-Computes:
-
-| Metric                  | Meaning                |
-| ----------------------- | ---------------------- |
-| Validity                | % chemically valid     |
-| Uniqueness              | % unique molecules     |
-| Novelty                 | % not in training set  |
-| QED                     | Drug-likeness          |
-| MW / logP distributions | Chemical realism       |
-| Tanimoto diversity      | Structural diversity   |
-| Scaffold novelty        | Core structure novelty |
-
----
-
-## Plotting Results
-
-```bash
-python src/plot_eval.py --run_dir runs/zinc_selfies_8x512
-```
-
-Produces:
-
-* Loss curves
-* Property distribution overlays
-* Diversity histograms
-
----
-
-## Common Issues
-
-* RDKit install errors: Prefer conda-forge (`conda install -c conda-forge rdkit`) over pip.
-* CUDA mismatch: Install PyTorch with the CUDA version that matches your driver.
-* `xFormers`/Flash attention: Optional and may require specific PyTorch/CUDA versions.
-
-## ⚙️ Performance Experiments (Optional)
-
-To compare attention implementations:
-
-| Variant  | Change                               |
-| -------- | ------------------------------------ |
-| Baseline | Manual attention                     |
-| xFormers | Memory-efficient attention           |
-| Flash    | PyTorch scaled_dot_product_attention |
-
-Track:
-
-* Tokens/sec
-* Memory usage
-* Val loss at equal tokens
-* Quality metrics
-
----
-
-## Final Checklist
-
-### Data
-
-* [ ] ZINC SMILES downloaded
-* [ ] Data cleaned & deduplicated
-* [ ] Converted to SELFIES
-* [ ] Train/val/test split saved
-
-### Tokenization
-
-* [ ] Vocabulary built
-* [ ] Datasets encoded to IDs
-
-### Model
-
-* [ ] Attention implemented from scratch
-* [ ] Transformer block verified
-* [ ] Causal masking tested
-
-### Training
-
-* [ ] Training loop runs stably
-* [ ] Loss decreases
-* [ ] Checkpoints saved
-
-### Generation
-
-* [ ] Sampling works
-* [ ] SELFIES decode to molecules
-
-### Evaluation
-
-* [ ] Validity computed
-* [ ] Uniqueness computed
-* [ ] Novelty computed
-* [ ] Property distributions plotted
-* [ ] Diversity metrics computed
-
-### Report
-
-* [ ] Architecture documented
-* [ ] Hyperparameters listed
-* [ ] Training curves plotted
-* [ ] Evaluation results summarized
-* [ ] Example molecules shown
-
-### Bonus (optional)
-
-* [ ] Conditional generation
-* [ ] Best-of-K reranking
-* [ ] Attention speed comparison
-
----
-
-## Summary
-
-This project demonstrates that a **Transformer trained purely on molecular strings** can learn chemical structure and generate **novel, valid, and drug-like molecules**. It connects **language modeling** with **computational chemistry**, showing how LLM techniques extend beyond text into scientific domains.
-
----
+## Acknowledgements
+
+- **SELFIES** — [Krenn et al., 2020](https://iopscience.iop.org/article/10.1088/2632-2153/aba947)
+- **ZINC database** — [Irwin et al., 2020](https://pubs.acs.org/doi/10.1021/acs.jcim.0c00675)
+- **FCD** — [Preuer et al., 2018](https://pubs.acs.org/doi/10.1021/acs.jcim.8b00234)
+- **QED** — [Bickerton et al., 2012](https://www.nature.com/articles/nchem.1243)
+- **SA Score** — [Ertl & Schuffenhauer, 2009](https://jcheminf.biomedcentral.com/articles/10.1186/1758-2946-1-8)
