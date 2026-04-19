@@ -1,0 +1,49 @@
+model:
+  d_model: 512
+  n_heads: 8
+  n_layers: 8
+  ffn_dim: 2048
+  max_seq_len: 128
+  dropout: 0.15
+
+training:
+  # Fine-tune target dataset
+  data_dir: data/processed_druglike
+
+  # Base model checkpoint (defaults to best 8x512 run)
+  base_checkpoint: runs/zinc_selfies_8x512/checkpoints/ckpt_best.pt
+
+  batch_size: 64
+  lr: 1.0e-5
+  min_lr: 1.0e-6
+  weight_decay: 0.05
+  max_steps: 8000
+  warmup_steps: 100
+  grad_clip: 1.0
+
+  eval_interval: 100
+  save_interval: 500
+  log_interval: 25
+
+  # Optional: unfreeze extra parameter groups by prefix.
+  # Keep empty for strict adapter-only fine-tuning.
+  unfreeze_prefixes: []
+  # Example:
+  # unfreeze_prefixes:
+  #   - ln_f
+  #   - blocks.7.ln1
+  #   - blocks.7.ln2
+
+lora:
+  # LoRA rank/scale/dropout
+  rank: 16
+  alpha: 32
+  dropout: 0.05
+
+  # Module-name suffix matching for nn.Linear modules.
+  # For this model, these are attention projections in each block.
+  target_modules:
+    - attn.W_q
+    - attn.W_k
+    - attn.W_v
+    - attn.W_o
