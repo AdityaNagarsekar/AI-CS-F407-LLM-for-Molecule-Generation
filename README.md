@@ -1,5 +1,9 @@
 # Novel Molecule Generation with a Decoder-only Transformer
 
+> Course project for [CS F407 — Artificial Intelligence](https://github.com/tirtharajdash/CS-F407_Artificial-Intelligence)
+> **Aditya Nagarsekar · M P Ashish Bhat · Ragav Krishna Ramesh**
+> [Report](Report.pdf) · [Presentation](Presentation.pdf)
+
 A GPT-style Transformer language model trained from scratch on the ZINC database to generate novel drug-like molecules using the **SELFIES** molecular representation. The model learns a probability distribution over chemical space and samples new molecules autoregressively. A fine-tuning stage further biases generation toward synthesisable, high-QED drug candidates.
 
 ---
@@ -149,6 +153,27 @@ Key differences from base training: learning rate 10× lower (3 × 10⁻⁵), st
 
 ---
 
+## LoRA Fine-tuning
+
+Parameter-efficient fine-tuning via Low-Rank Adaptation (LoRA). Only the adapter weights (~0.5% of parameters) are trained; the base model is fully frozen.
+
+```bash
+# Fine-tune with LoRA (adapter-only, ~100k trainable params)
+python src/finetune_lora.py \
+  --config configs/lora_finetune.yaml \
+  --run_name zinc_selfies_lora_druglike
+
+# Merge adapter back into a full checkpoint for use with analysis scripts
+python src/merge_lora_checkpoint.py \
+  --adapter_ckpt runs/zinc_selfies_lora_druglike/checkpoints/lora_best.pt
+```
+
+**Config** (`configs/lora_finetune.yaml`): rank 16, alpha 32, applied to all attention projections (`W_q`, `W_k`, `W_v`, `W_o`). Learning rate 1 × 10⁻⁵, 8k steps on the drug-like subset.
+
+The merged checkpoint is a standard `model_state_dict` compatible with `sample.py` and all analysis scripts.
+
+---
+
 ## Analysis
 
 A full interpretability and evaluation suite is available. Run everything at once:
@@ -231,6 +256,7 @@ Final LayerNorm  →  LM Head  (d_model → vocab_size)
 ├── configs/
 │   ├── small.yaml          # Primary: 4L × 512d, 75k steps
 │   ├── finetune.yaml       # Fine-tune: 4L × 512d, 5k steps, drug-like data
+│   ├── lora_finetune.yaml  # LoRA fine-tune: rank-16 adapters, drug-like data
 │   ├── base.yaml           # 8L × 512d (larger ablation)
 │   └── smoke.yaml          # 2L × 64d — pipeline smoke test (~30 s)
 │
@@ -248,6 +274,8 @@ Final LayerNorm  →  LM Head  (d_model → vocab_size)
 │   ├── sample.py                   # Autoregressive generation (temperature + top-p)
 │   ├── evaluate.py                 # Validity, novelty, diversity, FCD metrics
 │   ├── filter_druglike.py          # QED/SA/Lipinski filter for fine-tuning data
+│   ├── finetune_lora.py            # LoRA adapter fine-tuning (parameter-efficient)
+│   ├── merge_lora_checkpoint.py    # Merge LoRA adapter into full model checkpoint
 │   │
 │   ├── analyze_checkpoints.py      # Metric evolution across training checkpoints
 │   ├── analyze_layers.py           # Layer ablation + logit-lens analysis
