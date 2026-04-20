@@ -15,6 +15,8 @@ generation_trace.json
 *.png
 *.svg
 *.pdf
+!Report.pdf
+!Presentation.pdf
 
 # ── Manim animation outputs ───────────────────────────────────────────────────
 media/
